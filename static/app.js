@@ -1,0 +1,722 @@
+// Copyright (C) 2026 Local LLM Agent contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+const chat = document.getElementById('chat');
+const input = document.getElementById('input');
+const form = document.getElementById('form');
+const sendButton = document.getElementById('send');
+const statusBox = document.getElementById('status');
+const activeModel = document.getElementById('activeModel');
+const settingsModal = document.getElementById('settingsModal');
+const settingsButton = document.getElementById('settingsButton');
+const closeSettings = document.getElementById('closeSettings');
+const settingsBackChat = document.getElementById('settingsBackChat');
+const settingsOpenReadme = document.getElementById('settingsOpenReadme');
+const readmeModal = document.getElementById('readmeModal');
+const readmeButton = document.getElementById('readmeButton');
+const closeReadme = document.getElementById('closeReadme');
+const readmeBackChat = document.getElementById('readmeBackChat');
+const readmeOpenSettings = document.getElementById('readmeOpenSettings');
+const readmeStatus = document.getElementById('readmeStatus');
+const readmeContent = document.getElementById('readmeContent');
+const scanModelsButton = document.getElementById('scanModels');
+const scanStatus = document.getElementById('scanStatus');
+const providerStatus = document.getElementById('providerStatus');
+const modelSelect = document.getElementById('modelSelect');
+const modelDetails = document.getElementById('modelDetails');
+const resourceWarnings = document.getElementById('resourceWarnings');
+const loadModelButton = document.getElementById('loadModel');
+const unloadModelButton = document.getElementById('unloadModel');
+const loadStatus = document.getElementById('loadStatus');
+
+const fields = {
+  contextLength: document.getElementById('contextLength'),
+  maxTokens: document.getElementById('maxTokens'),
+  temperature: document.getElementById('temperature'),
+  parallel: document.getElementById('parallel'),
+  evalBatchSize: document.getElementById('evalBatchSize'),
+  numExperts: document.getElementById('numExperts'),
+  keepAliveMinutes: document.getElementById('keepAliveMinutes'),
+  flashAttention: document.getElementById('flashAttention'),
+  offloadKv: document.getElementById('offloadKv'),
+  unloadOthers: document.getElementById('unloadOthers'),
+};
+
+let scanData = null;
+let modelEntries = [];
+let settingsInitialized = false;
+let readmeLoaded = false;
+
+function escapeHtml(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function renderInline(text) {
+  const codePieces = [];
+  const linkPieces = [];
+  let working = String(text).replace(/`([^`\n]+)`/g, (match, code) => {
+    codePieces.push(code);
+    return '\u0000' + (codePieces.length - 1) + '\u0000';
+  });
+  working = working.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (match, label, url) => {
+    linkPieces.push({label, url});
+    return '\u0001' + (linkPieces.length - 1) + '\u0001';
+  });
+  working = escapeHtml(working);
+  working = working.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  working = working.replace(/__([^_]+)__/g, '<strong>$1</strong>');
+  working = working.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+  working = working.replace(/(^|[^_])_([^_\n]+)_/g, '$1<em>$2</em>');
+  working = working.replace(/\u0001(\d+)\u0001/g, (match, index) => {
+    const link = linkPieces[Number(index)] || {label: '', url: ''};
+    return '<a href="' + escapeHtml(link.url) + '" target="_blank" rel="noreferrer">' + escapeHtml(link.label) + '</a>';
+  });
+  working = working.replace(/\u0000(\d+)\u0000/g, (match, index) => '<code>' + escapeHtml(codePieces[Number(index)] || '') + '</code>');
+  return working;
+}
+
+function splitTableRow(line) {
+  let text = line.trim();
+  if (text.startsWith('|')) text = text.slice(1);
+  if (text.endsWith('|')) text = text.slice(0, -1);
+  return text.split('|').map((cell) => cell.trim());
+}
+
+function renderMarkdown(source) {
+  const lines = String(source || '').replace(/\r\n/g, '\n').split('\n');
+  const html = [];
+  let paragraph = [];
+  let listType = null;
+  let inCode = false;
+  let codeLines = [];
+
+  function flushParagraph() {
+    if (!paragraph.length) return;
+    html.push('<p>' + paragraph.map(renderInline).join('<br>') + '</p>');
+    paragraph = [];
+  }
+  function closeList() {
+    if (!listType) return;
+    html.push('</' + listType + '>');
+    listType = null;
+  }
+  function flushCode() {
+    html.push('<pre><code>' + escapeHtml(codeLines.join('\n')) + '</code></pre>');
+    codeLines = [];
+  }
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    const trimmed = line.trim();
+
+    if (trimmed.startsWith('```')) {
+      flushParagraph();
+      closeList();
+      if (inCode) {
+        flushCode();
+        inCode = false;
+      } else {
+        inCode = true;
+        codeLines = [];
+      }
+      continue;
+    }
+    if (inCode) {
+      codeLines.push(line);
+      continue;
+    }
+
+    if (!trimmed) {
+      flushParagraph();
+      closeList();
+      continue;
+    }
+
+    if (trimmed.includes('|') && index + 1 < lines.length && /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(lines[index + 1])) {
+      flushParagraph();
+      closeList();
+      const headers = splitTableRow(trimmed);
+      index += 1;
+      const rows = [];
+      while (index + 1 < lines.length && lines[index + 1].trim().includes('|') && lines[index + 1].trim()) {
+        index += 1;
+        rows.push(splitTableRow(lines[index]));
+      }
+      let table = '<table><thead><tr>' + headers.map((cell) => '<th>' + renderInline(cell) + '</th>').join('') + '</tr></thead><tbody>';
+      table += rows.map((row) => '<tr>' + row.map((cell) => '<td>' + renderInline(cell) + '</td>').join('') + '</tr>').join('');
+      table += '</tbody></table>';
+      html.push(table);
+      continue;
+    }
+
+    const heading = /^(#{1,6})\s+(.+)$/.exec(trimmed);
+    if (heading) {
+      flushParagraph();
+      closeList();
+      const level = heading[1].length;
+      html.push('<h' + level + '>' + renderInline(heading[2]) + '</h' + level + '>');
+      continue;
+    }
+
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      flushParagraph();
+      closeList();
+      html.push('<hr>');
+      continue;
+    }
+
+    const unordered = /^[-*+]\s+(.+)$/.exec(trimmed);
+    if (unordered) {
+      flushParagraph();
+      if (listType !== 'ul') {
+        closeList();
+        html.push('<ul>');
+        listType = 'ul';
+      }
+      html.push('<li>' + renderInline(unordered[1]) + '</li>');
+      continue;
+    }
+
+    const ordered = /^(\d+)[.)]\s+(.+)$/.exec(trimmed);
+    if (ordered) {
+      flushParagraph();
+      if (listType !== 'ol') {
+        closeList();
+        const startNumber = Number(ordered[1]);
+        html.push('<ol' + (startNumber !== 1 ? ' start="' + startNumber + '"' : '') + '>');
+        listType = 'ol';
+      }
+      html.push('<li>' + renderInline(ordered[2]) + '</li>');
+      continue;
+    }
+
+    if (/^>\s?/.test(trimmed)) {
+      flushParagraph();
+      closeList();
+      html.push('<blockquote>' + renderInline(trimmed.replace(/^>\s?/, '')) + '</blockquote>');
+      continue;
+    }
+
+    paragraph.push(line);
+  }
+
+  if (inCode) flushCode();
+  flushParagraph();
+  closeList();
+  return html.join('\n');
+}
+
+function addMessage(kind, text) {
+  const div = document.createElement('div');
+  div.className = 'message ' + kind;
+  if (kind === 'assistant') {
+    const rendered = document.createElement('div');
+    rendered.className = 'markdown-body';
+    rendered.innerHTML = renderMarkdown(text || '(empty reply)');
+    div.appendChild(rendered);
+  } else {
+    div.textContent = text;
+  }
+  chat.appendChild(div);
+  chat.scrollTop = chat.scrollHeight;
+  return div;
+}
+
+function addActivity(activity) {
+  if (!activity || !activity.length) return;
+  const details = document.createElement('details');
+  details.className = 'message tools';
+  const summary = document.createElement('summary');
+  summary.textContent = activity.length + ' tool action' + (activity.length === 1 ? '' : 's');
+  details.appendChild(summary);
+  const pre = document.createElement('pre');
+  pre.textContent = activity.map((item) =>
+    '[' + item.round + '] ' + item.tool + '\narguments: ' + JSON.stringify(item.arguments, null, 2) +
+    '\nresult: ' + item.result_preview
+  ).join('\n\n');
+  details.appendChild(pre);
+  chat.appendChild(details);
+  chat.scrollTop = chat.scrollHeight;
+}
+
+function addMarkdownPreviews(files) {
+  if (!files || !files.length) return;
+  for (const file of files) {
+    const details = document.createElement('details');
+    details.className = 'message markdown-file';
+    details.open = true;
+    const summary = document.createElement('summary');
+    summary.textContent = 'Markdown preview: ' + file.path + (file.truncated ? ' (preview truncated)' : '');
+    details.appendChild(summary);
+    const body = document.createElement('div');
+    body.className = 'markdown-body';
+    body.innerHTML = renderMarkdown(file.content || '');
+    details.appendChild(body);
+    chat.appendChild(details);
+  }
+  chat.scrollTop = chat.scrollHeight;
+}
+
+async function postJson(url, payload) {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload || {})
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'Request failed');
+  return data;
+}
+
+async function sendMessage(text) {
+  addMessage('user', text);
+  input.value = '';
+  sendButton.disabled = true;
+  statusBox.textContent = 'Thinking…';
+  try {
+    const data = await postJson('/chat', {message: text});
+    addActivity(data.activity);
+    addMarkdownPreviews(data.markdown_previews);
+    addMessage('assistant', data.reply || '(empty reply)');
+  } catch (error) {
+    addMessage('error', String(error.message || error));
+  } finally {
+    sendButton.disabled = false;
+    statusBox.textContent = '';
+    input.focus();
+  }
+}
+
+form.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const text = input.value.trim();
+  if (text) sendMessage(text);
+});
+
+input.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && !event.shiftKey) {
+    event.preventDefault();
+    form.requestSubmit();
+  }
+});
+
+document.getElementById('reset').addEventListener('click', async () => {
+  await fetch('/reset', {method: 'POST'});
+  chat.innerHTML = '';
+  statusBox.textContent = '';
+});
+
+function formatBytes(value) {
+  if (value === null || value === undefined || Number.isNaN(Number(value))) return 'unknown';
+  let number = Number(value);
+  for (const unit of ['B', 'KB', 'MB', 'GB', 'TB']) {
+    if (number < 1024 || unit === 'TB') {
+      return unit === 'B' ? Math.round(number) + ' B' : number.toFixed(1) + ' ' + unit;
+    }
+    number /= 1024;
+  }
+  return number.toFixed(1) + ' TB';
+}
+
+function updateActiveLine(active) {
+  if (!active) return;
+  activeModel.textContent = active.provider + ' / ' + active.model + ' / context ' + active.settings.context_length;
+}
+
+async function loadHealth() {
+  try {
+    const response = await fetch('/health');
+    const data = await response.json();
+    updateActiveLine(data.active);
+  } catch (error) {
+    activeModel.textContent = 'health check failed';
+  }
+}
+
+async function loadReadme() {
+  if (readmeLoaded) return;
+  readmeStatus.textContent = 'Loading README…';
+  try {
+    const response = await fetch('/api/readme');
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'README request failed');
+    readmeContent.innerHTML = renderMarkdown(data.content || '');
+    readmeLoaded = true;
+    readmeStatus.textContent = '';
+  } catch (error) {
+    readmeStatus.textContent = String(error.message || error);
+  }
+}
+
+function showChat() {
+  settingsModal.classList.add('hidden');
+  readmeModal.classList.add('hidden');
+  input.focus();
+}
+
+function openSettings() {
+  readmeModal.classList.add('hidden');
+  settingsModal.classList.remove('hidden');
+  if (!scanData) scanModels();
+}
+
+function openReadme() {
+  settingsModal.classList.add('hidden');
+  readmeModal.classList.remove('hidden');
+  loadReadme();
+}
+
+function providerSummary(provider) {
+  if (provider.id === 'huggingface') {
+    return provider.file_count + ' GGUF file' + (provider.file_count === 1 ? '' : 's') + ' in cache, ' + provider.total_file_size_label;
+  }
+  if (!provider.running) return provider.installed ? 'installed, not running' : 'not found';
+  return 'running, ' + provider.models.length + ' tool-ready model' + (provider.models.length === 1 ? '' : 's') +
+    (provider.skipped_models ? ', ' + provider.skipped_models + ' skipped' : '');
+}
+
+function renderProviders() {
+  providerStatus.innerHTML = '';
+  if (!scanData) return;
+  for (const provider of scanData.providers) {
+    const line = document.createElement('div');
+    line.className = 'provider-line';
+    const left = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = provider.name;
+    left.appendChild(title);
+    const meta = document.createElement('div');
+    meta.className = 'provider-meta';
+    meta.textContent = providerSummary(provider) + (provider.error ? ' — ' + provider.error : '');
+    left.appendChild(meta);
+    if (provider.note) {
+      const note = document.createElement('div');
+      note.className = 'provider-meta';
+      note.textContent = provider.note;
+      left.appendChild(note);
+    }
+    if (provider.id === 'huggingface' && provider.files && provider.files.length) {
+      for (const file of provider.files) {
+        const row = document.createElement('div');
+        row.className = 'hf-file';
+        const label = document.createElement('span');
+        label.textContent = file.name + ' — ' + file.size_label + (file.imported_to_lmstudio ? ' — in LM Studio' : '');
+        row.appendChild(label);
+        const importButton = document.createElement('button');
+        importButton.type = 'button';
+        importButton.textContent = file.imported_to_lmstudio ? 'Already imported' : 'Import to LM Studio';
+        importButton.disabled = !!file.imported_to_lmstudio;
+        importButton.addEventListener('click', async () => {
+          importButton.disabled = true;
+          importButton.textContent = 'Importing…';
+          scanStatus.textContent = 'Importing ' + file.name + '…';
+          try {
+            const result = await postJson('/api/providers/huggingface/import', {path: file.path});
+            const message = result.already_imported ? 'Already imported into LM Studio' : 'Imported into LM Studio';
+            await scanModels();
+            scanStatus.textContent = message + '; model list updated';
+          } catch (error) {
+            scanStatus.textContent = String(error.message || error);
+            importButton.disabled = false;
+            importButton.textContent = 'Import to LM Studio';
+          }
+        });
+        row.appendChild(importButton);
+        left.appendChild(row);
+      }
+    }
+    line.appendChild(left);
+    if (provider.id === 'ollama' && provider.installed && !provider.running && provider.can_start) {
+      const startButton = document.createElement('button');
+      startButton.type = 'button';
+      startButton.textContent = 'Start Ollama';
+      startButton.addEventListener('click', async () => {
+        startButton.disabled = true;
+        startButton.textContent = 'Starting…';
+        try {
+          await postJson('/api/providers/ollama/start', {});
+          await scanModels();
+        } catch (error) {
+          scanStatus.textContent = String(error.message || error);
+        }
+      });
+      line.appendChild(startButton);
+    }
+    providerStatus.appendChild(line);
+  }
+}
+
+function flattenModels() {
+  modelEntries = [];
+  if (!scanData) return;
+  for (const provider of scanData.providers) {
+    for (const model of provider.models || []) {
+      modelEntries.push({provider: provider.id, key: model.key, model});
+    }
+  }
+}
+
+function applySettings(settings) {
+  fields.contextLength.value = settings.context_length;
+  fields.maxTokens.value = settings.max_tokens;
+  fields.temperature.value = settings.temperature;
+  fields.parallel.value = settings.parallel;
+  fields.evalBatchSize.value = settings.eval_batch_size;
+  fields.numExperts.value = settings.num_experts;
+  fields.keepAliveMinutes.value = settings.keep_alive_minutes;
+  fields.flashAttention.checked = !!settings.flash_attention;
+  fields.offloadKv.checked = !!settings.offload_kv_cache_to_gpu;
+  fields.unloadOthers.checked = !!settings.unload_others;
+}
+
+function selectedEntry() {
+  const index = Number(modelSelect.value);
+  return Number.isInteger(index) ? modelEntries[index] : null;
+}
+
+function populateModelSelect() {
+  const previous = modelSelect.value;
+  flattenModels();
+  modelSelect.innerHTML = '';
+  if (!modelEntries.length) {
+    const option = document.createElement('option');
+    option.textContent = 'No tool-use-ready local models found';
+    option.disabled = true;
+    modelSelect.appendChild(option);
+    return;
+  }
+
+  let activeIndex = -1;
+  const groups = new Map();
+  modelEntries.forEach((entry, index) => {
+    if (!groups.has(entry.provider)) groups.set(entry.provider, []);
+    groups.get(entry.provider).push({entry, index});
+    const active = scanData.active;
+    if (active && active.provider === entry.provider && active.model === entry.key) activeIndex = index;
+  });
+
+  for (const [provider, entries] of groups.entries()) {
+    const group = document.createElement('optgroup');
+    group.label = provider === 'lmstudio' ? 'LM Studio' : provider === 'ollama' ? 'Ollama' : provider;
+    for (const {entry, index} of entries) {
+      const option = document.createElement('option');
+      option.value = String(index);
+      const model = entry.model;
+      option.textContent = model.name + ' — ' + (model.size_label || 'unknown size') + (model.loaded ? ' (loaded)' : '');
+      group.appendChild(option);
+    }
+    modelSelect.appendChild(group);
+  }
+
+  if (previous && modelEntries[Number(previous)]) {
+    modelSelect.value = previous;
+  } else if (activeIndex >= 0) {
+    modelSelect.value = String(activeIndex);
+  } else {
+    modelSelect.value = '0';
+  }
+
+  if (!settingsInitialized && scanData.active) {
+    applySettings(scanData.active.settings);
+    settingsInitialized = true;
+  }
+  updateModelPanel();
+}
+
+function updateProviderSpecificFields() {
+  const entry = selectedEntry();
+  const provider = entry ? entry.provider : 'lmstudio';
+  document.querySelectorAll('.lmstudio-only').forEach((element) => {
+    element.classList.toggle('hidden-by-provider', provider !== 'lmstudio');
+  });
+  document.querySelectorAll('.ollama-only').forEach((element) => {
+    element.classList.toggle('hidden-by-provider', provider !== 'ollama');
+  });
+}
+
+function numericField(field, fallback) {
+  const value = Number(field.value);
+  return Number.isFinite(value) && value !== 0 ? value : fallback;
+}
+
+function collectSettings() {
+  return {
+    context_length: numericField(fields.contextLength, 65536),
+    max_tokens: numericField(fields.maxTokens, 2048),
+    temperature: Number(fields.temperature.value || 0.2),
+    parallel: numericField(fields.parallel, 1),
+    eval_batch_size: numericField(fields.evalBatchSize, 512),
+    num_experts: Number(fields.numExperts.value || 0),
+    keep_alive_minutes: numericField(fields.keepAliveMinutes, 30),
+    flash_attention: fields.flashAttention.checked,
+    offload_kv_cache_to_gpu: fields.offloadKv.checked,
+    unload_others: fields.unloadOthers.checked,
+  };
+}
+
+function addWarning(level, text) {
+  const div = document.createElement('div');
+  div.className = level === 'danger' ? 'danger' : 'warning';
+  div.textContent = text;
+  resourceWarnings.appendChild(div);
+}
+
+function updateWarnings() {
+  resourceWarnings.innerHTML = '';
+  const entry = selectedEntry();
+  if (!entry || !scanData) return;
+  const settings = collectSettings();
+  const model = entry.model;
+  const parallel = entry.provider === 'lmstudio' ? Math.max(1, settings.parallel) : 1;
+  let estimated = (model.size_bytes || 0) + settings.context_length * parallel * 32768 + (1024 ** 3);
+  const total = scanData.system.memory_total_bytes;
+  const available = scanData.system.memory_available_estimate_bytes;
+  const otherLoaded = modelEntries.filter((item) =>
+    item.model.loaded && !(item.provider === entry.provider && item.key === entry.key)
+  );
+  const otherLoadedBytes = otherLoaded.reduce((sum, item) => sum + (item.model.size_bytes || 0), 0);
+  if (otherLoadedBytes) {
+    if (settings.unload_others) {
+      addWarning('warning', otherLoaded.length + ' other loaded local model' + (otherLoaded.length === 1 ? '' : 's') + ' using about ' + formatBytes(otherLoadedBytes) + ' will be unloaded when applying.');
+    } else {
+      estimated += otherLoadedBytes;
+      addWarning('warning', otherLoaded.length + ' other loaded local model' + (otherLoaded.length === 1 ? '' : 's') + ' add about ' + formatBytes(otherLoadedBytes) + ' and are included in this estimate.');
+    }
+  }
+
+  if (total) {
+    const ratio = estimated / total;
+    if (ratio >= 0.9) {
+      addWarning('danger', 'Rough memory estimate is ' + formatBytes(estimated) + ', about ' + Math.round(ratio * 100) + '% of total RAM. This can severely overload the system.');
+    } else if (ratio >= 0.7) {
+      addWarning('warning', 'Rough memory estimate is ' + formatBytes(estimated) + ', about ' + Math.round(ratio * 100) + '% of total RAM.');
+    }
+  }
+  if (available && estimated > available) {
+    addWarning('warning', 'Estimate ' + formatBytes(estimated) + ' is above the currently available memory estimate ' + formatBytes(available) + '. Expect memory pressure or swapping.');
+  }
+  if (model.max_context_length && settings.context_length > model.max_context_length) {
+    addWarning('warning', 'Context length ' + settings.context_length + ' exceeds the advertised maximum ' + model.max_context_length + '; the provider may reject or clamp it.');
+  }
+  if (settings.max_tokens > settings.context_length) {
+    addWarning('warning', 'max output tokens is larger than context tokens.');
+  }
+  if (entry.provider === 'lmstudio' && settings.parallel > 1) {
+    addWarning('warning', 'Parallel predictions above 1 multiply context/KV-cache pressure.');
+  }
+}
+
+function updateModelPanel() {
+  updateProviderSpecificFields();
+  modelDetails.innerHTML = '';
+  const entry = selectedEntry();
+  if (!entry) return;
+  const model = entry.model;
+  const rows = [
+    ['Provider', entry.provider],
+    ['Model key', model.key],
+    ['Size', (model.size_label || 'unknown') + (model.params ? ' / ' + model.params : '')],
+    ['Architecture', [model.architecture, model.format, model.quantization].filter(Boolean).join(' / ') || 'unknown'],
+    ['Advertised max context', model.max_context_length || 'unknown'],
+    ['Loaded', model.loaded ? 'yes' : 'no'],
+  ];
+  if (model.loaded_context_length) rows.push(['Loaded context', model.loaded_context_length + (model.loaded_parallel ? ' / parallel ' + model.loaded_parallel : '')]);
+  for (const [label, value] of rows) {
+    const div = document.createElement('div');
+    div.textContent = label + ': ' + value;
+    modelDetails.appendChild(div);
+  }
+  updateWarnings();
+}
+
+async function scanModels() {
+  scanModelsButton.disabled = true;
+  scanStatus.textContent = 'Scanning local providers…';
+  try {
+    const response = await fetch('/api/models/scan');
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Scan failed');
+    scanData = data;
+    renderProviders();
+    populateModelSelect();
+    updateActiveLine(data.active);
+    scanStatus.textContent = 'Updated ' + new Date().toLocaleTimeString();
+  } catch (error) {
+    scanStatus.textContent = String(error.message || error);
+  } finally {
+    scanModelsButton.disabled = false;
+  }
+}
+
+modelSelect.addEventListener('change', updateModelPanel);
+Object.values(fields).forEach((field) => {
+  field.addEventListener('input', updateWarnings);
+  field.addEventListener('change', updateWarnings);
+});
+
+settingsButton.addEventListener('click', openSettings);
+settingsBackChat.addEventListener('click', showChat);
+settingsOpenReadme.addEventListener('click', openReadme);
+readmeButton.addEventListener('click', openReadme);
+closeReadme.addEventListener('click', showChat);
+readmeBackChat.addEventListener('click', showChat);
+readmeOpenSettings.addEventListener('click', openSettings);
+closeSettings.addEventListener('click', showChat);
+settingsModal.addEventListener('click', (event) => {
+  if (event.target === settingsModal) showChat();
+});
+readmeModal.addEventListener('click', (event) => {
+  if (event.target === readmeModal) showChat();
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') showChat();
+});
+scanModelsButton.addEventListener('click', scanModels);
+
+loadModelButton.addEventListener('click', async () => {
+  const entry = selectedEntry();
+  if (!entry) {
+    loadStatus.textContent = 'Choose a model first.';
+    return;
+  }
+  loadModelButton.disabled = true;
+  loadStatus.textContent = 'Loading ' + entry.key + '… this can take a while.';
+  try {
+    const result = await postJson('/api/model/load', {
+      provider: entry.provider,
+      model: entry.key,
+      settings: collectSettings(),
+    });
+    const warningText = (result.warnings || []).map((warning) => warning.level.toUpperCase() + ': ' + warning.text).join('\n');
+    loadStatus.textContent = 'Loaded ' + result.provider + ' / ' + result.model +
+      (result.unloaded && result.unloaded.length ? '\nUnloaded: ' + result.unloaded.join(', ') : '') +
+      (result.conversation_reset ? '\nChat history was reset for the new model.' : '') +
+      (warningText ? '\n' + warningText : '\nNo resource warnings.');
+    updateActiveLine(result.active);
+    await scanModels();
+  } catch (error) {
+    loadStatus.textContent = String(error.message || error);
+  } finally {
+    loadModelButton.disabled = false;
+  }
+});
+
+unloadModelButton.addEventListener('click', async () => {
+  unloadModelButton.disabled = true;
+  loadStatus.textContent = 'Unloading active model…';
+  try {
+    const result = await postJson('/api/model/unload', {});
+    loadStatus.textContent = 'Unloaded: ' + (result.unloaded || []).join(', ');
+    await scanModels();
+  } catch (error) {
+    loadStatus.textContent = String(error.message || error);
+  } finally {
+    unloadModelButton.disabled = false;
+  }
+});
+
+loadHealth();

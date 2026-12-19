@@ -1,0 +1,10 @@
+.env
+.agent_state.json
+__pycache__/
+*.pyc
+.DS_Store
+dist/
+build/
+*.egg-info/
+.pytest_cache/
+.coverage

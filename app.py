@@ -1,0 +1,1412 @@
+#!/usr/bin/env python3
+# Copyright (C) 2026 Local LLM Agent contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Minimal local LLM agent with file/folder and web tools.
+
+Run with: python3 app.py
+Open:     http://127.0.0.1:8765
+"""
+
+import copy
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from html.parser import HTMLParser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent
+STATE_PATH = BASE_DIR / ".agent_state.json"
+
+
+def load_dotenv(path):
+    if not path.exists():
+        return
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = value
+
+
+def load_environment():
+    explicit_env = os.getenv("AGENT_ENV_FILE")
+    if explicit_env:
+        load_dotenv(Path(os.path.expandvars(os.path.expanduser(explicit_env))))
+    load_dotenv(BASE_DIR / ".env")
+    load_dotenv(Path.home() / "Library" / "Application Support" / "LocalLLMAgent" / ".env")
+
+
+load_environment()
+
+LM_STUDIO_URL = os.getenv("LM_STUDIO_URL", "http://127.0.0.1:1234/v1").rstrip("/")
+LM_API_TOKEN = os.getenv("LM_API_TOKEN") or os.getenv("LM_STUDIO_API_KEY") or ""
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+AGENT_HOST = os.getenv("AGENT_HOST", "127.0.0.1")
+AGENT_PORT = int(os.getenv("AGENT_PORT", "8765"))
+MAX_TOOL_ROUNDS = int(os.getenv("MAX_TOOL_ROUNDS", "10"))
+HTTP_TIMEOUT = int(os.getenv("HTTP_TIMEOUT", "30"))
+LM_TIMEOUT = int(os.getenv("LM_TIMEOUT", "300"))
+
+SYSTEM_PROMPT = os.getenv(
+    "SYSTEM_PROMPT",
+    "You are a local coding and testing agent running through a local LLM. "
+    "You help the user inspect and modify files and folders and fetch or crawl web content. "
+    "Use the available tools whenever information or changes are needed instead of guessing. "
+    "For coding tasks, inspect relevant files before editing them, make the requested change, "
+    "then verify by reading back what changed when practical. Never claim a tool action happened "
+    "unless the tool result confirms it. Keep final answers concise and mention important paths or URLs. "
+    "Use Markdown formatting when it makes answers easier to read.",
+)
+
+DEFAULT_SETTINGS = {
+    "context_length": 65536,
+    "max_tokens": int(os.getenv("MAX_TOKENS", "2048")),
+    "temperature": float(os.getenv("TEMPERATURE", "0.2")),
+    "parallel": 1,
+    "eval_batch_size": 512,
+    "flash_attention": True,
+    "offload_kv_cache_to_gpu": True,
+    "num_experts": 0,
+    "unload_others": True,
+    "keep_alive_minutes": 30,
+}
+
+
+def default_active_config():
+    return {
+        "provider": "lmstudio",
+        "model": os.getenv("LM_MODEL", ""),
+        "settings": copy.deepcopy(DEFAULT_SETTINGS),
+    }
+
+
+def load_active_config():
+    config = default_active_config()
+    if STATE_PATH.exists():
+        try:
+            saved = json.loads(STATE_PATH.read_text(encoding="utf-8"))
+            if isinstance(saved, dict):
+                if saved.get("provider"):
+                    config["provider"] = saved["provider"]
+                if saved.get("model"):
+                    config["model"] = saved["model"]
+                if isinstance(saved.get("settings"), dict):
+                    config["settings"].update(saved["settings"])
+        except Exception:
+            pass
+    return config
+
+
+active_lock = threading.Lock()
+active_config = load_active_config()
+
+
+def get_active_config():
+    with active_lock:
+        return copy.deepcopy(active_config)
+
+
+def set_active_config(provider, model, settings):
+    global active_config
+    with active_lock:
+        active_config = {
+            "provider": provider,
+            "model": model,
+            "settings": copy.deepcopy(settings),
+        }
+        STATE_PATH.write_text(json.dumps(active_config, indent=2), encoding="utf-8")
+        return copy.deepcopy(active_config)
+
+
+def token_is_missing():
+    return not LM_API_TOKEN or LM_API_TOKEN.strip().lower() in {"", "paste-your-token-here", "your-token-here"}
+
+
+def lmstudio_root():
+    root = LM_STUDIO_URL.rstrip("/")
+    if root.endswith("/v1"):
+        root = root[:-3]
+    return root.rstrip("/")
+
+
+def http_json(method, url, payload=None, headers=None, timeout=10):
+    body = None
+    request_headers = {}
+    if headers:
+        request_headers.update(headers)
+    if payload is not None:
+        body = json.dumps(payload).encode("utf-8")
+        request_headers.setdefault("Content-Type", "application/json")
+    request = urllib.request.Request(url, data=body, headers=request_headers, method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read().decode("utf-8", errors="replace")
+            if not raw.strip():
+                return {}
+            return json.loads(raw)
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:2000]
+        raise RuntimeError(f"HTTP {exc.code} from {url}: {detail}") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"Could not reach {url}: {exc}") from exc
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"Invalid JSON from {url}: {exc}") from exc
+
+
+def lmstudio_api(path, method="GET", payload=None, timeout=10):
+    headers = {}
+    if LM_API_TOKEN:
+        headers["Authorization"] = f"Bearer {LM_API_TOKEN}"
+    return http_json(method, lmstudio_root() + path, payload=payload, headers=headers, timeout=timeout)
+
+
+def ollama_api(path, method="GET", payload=None, timeout=10):
+    return http_json(method, OLLAMA_URL + path, payload=payload, timeout=timeout)
+
+
+def system_memory_info():
+    total = None
+    free_percent = None
+    try:
+        if os.path.exists("/proc/meminfo"):
+            values = {}
+            for line in Path("/proc/meminfo").read_text().splitlines():
+                parts = line.split()
+                if len(parts) >= 2:
+                    values[parts[0].rstrip(":")] = int(parts[1]) * 1024
+            total = values.get("MemTotal")
+            available = values.get("MemAvailable")
+            if total and available is not None:
+                free_percent = round(available * 100 / total)
+        elif shutil.which("sysctl"):
+            total = int(subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True).strip())
+            try:
+                output = subprocess.check_output(["memory_pressure"], text=True, stderr=subprocess.DEVNULL)
+                match = re.search(r"System-wide memory free percentage:\s*(\d+)%", output)
+                if match:
+                    free_percent = int(match.group(1))
+            except Exception:
+                pass
+    except Exception:
+        pass
+    result = {"memory_total_bytes": total, "memory_free_percent": free_percent}
+    if total and free_percent is not None:
+        result["memory_available_estimate_bytes"] = int(total * free_percent / 100)
+    else:
+        result["memory_available_estimate_bytes"] = None
+    return result
+
+
+def format_bytes(value):
+    if value is None:
+        return "unknown"
+    value = float(value)
+    for unit in ["B", "KB", "MB", "GB", "TB"]:
+        if value < 1024 or unit == "TB":
+            return f"{value:.1f} {unit}" if unit != "B" else f"{int(value)} B"
+        value /= 1024
+    return f"{value:.1f} TB"
+
+
+def scan_lmstudio():
+    provider = {
+        "id": "lmstudio",
+        "name": "LM Studio",
+        "installed": Path.home().joinpath(".lmstudio").exists(),
+        "running": False,
+        "endpoint": LM_STUDIO_URL,
+        "models": [],
+        "skipped_models": 0,
+        "error": None,
+    }
+    try:
+        data = lmstudio_api("/api/v1/models", timeout=8)
+        provider["running"] = True
+        skipped = 0
+        for item in data.get("models", []):
+            capabilities = item.get("capabilities") or {}
+            tool_ready = item.get("type") == "llm" and capabilities.get("trained_for_tool_use") is True
+            if not tool_ready:
+                skipped += 1
+                continue
+            loaded_instances = item.get("loaded_instances") or []
+            loaded_config = (loaded_instances[0].get("config") or {}) if loaded_instances else {}
+            provider["models"].append(
+                {
+                    "provider": "lmstudio",
+                    "key": item.get("key"),
+                    "name": item.get("display_name") or item.get("key"),
+                    "size_bytes": item.get("size_bytes"),
+                    "size_label": format_bytes(item.get("size_bytes")),
+                    "params": item.get("params_string"),
+                    "architecture": item.get("architecture"),
+                    "format": item.get("format"),
+                    "quantization": (item.get("quantization") or {}).get("name"),
+                    "max_context_length": item.get("max_context_length"),
+                    "tool_ready": True,
+                    "loaded": bool(loaded_instances),
+                    "loaded_instances": loaded_instances,
+                    "loaded_context_length": loaded_config.get("context_length"),
+                    "loaded_parallel": loaded_config.get("parallel"),
+                    "vision": capabilities.get("vision"),
+                    "reasoning": capabilities.get("reasoning"),
+                }
+            )
+        provider["skipped_models"] = skipped
+    except Exception as exc:
+        provider["error"] = str(exc)
+    return provider
+
+
+def ollama_installed():
+    return bool(shutil.which("ollama")) or Path.home().joinpath(".ollama").exists()
+
+
+def ollama_context_length(show_data):
+    info = show_data.get("model_info") or {}
+    for key, value in info.items():
+        if key.endswith(".context_length") or key == "context_length":
+            try:
+                return int(value)
+            except Exception:
+                pass
+    return None
+
+
+def scan_ollama():
+    provider = {
+        "id": "ollama",
+        "name": "Ollama",
+        "installed": ollama_installed(),
+        "running": False,
+        "endpoint": OLLAMA_URL,
+        "models": [],
+        "skipped_models": 0,
+        "error": None,
+        "can_start": bool(shutil.which("ollama")),
+    }
+    try:
+        tags = ollama_api("/api/tags", timeout=3)
+        provider["running"] = True
+        try:
+            ps = ollama_api("/api/ps", timeout=3).get("models", [])
+        except Exception:
+            ps = []
+        running = {item.get("name") or item.get("model"): item for item in ps}
+
+        def inspect(item):
+            name = item.get("name") or item.get("model")
+            try:
+                show = ollama_api("/api/show", method="POST", payload={"model": name}, timeout=5)
+            except Exception:
+                show = {}
+            capabilities = show.get("capabilities") or item.get("capabilities") or []
+            if "tools" not in capabilities:
+                return None
+            details = show.get("details") or item.get("details") or {}
+            running_info = running.get(name) or running.get(item.get("model")) or {}
+            return {
+                "provider": "ollama",
+                "key": name,
+                "name": name,
+                "size_bytes": item.get("size"),
+                "size_label": format_bytes(item.get("size")),
+                "params": details.get("parameter_size"),
+                "architecture": details.get("family"),
+                "format": details.get("format"),
+                "quantization": details.get("quantization_level"),
+                "max_context_length": ollama_context_length(show),
+                "tool_ready": True,
+                "loaded": bool(running_info),
+                "loaded_instances": [running_info] if running_info else [],
+                "loaded_context_length": running_info.get("context_length"),
+                "loaded_parallel": None,
+                "vision": "vision" in capabilities,
+                "capabilities": capabilities,
+            }
+
+        skipped = 0
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for result in pool.map(inspect, tags.get("models", [])):
+                if result is None:
+                    skipped += 1
+                else:
+                    provider["models"].append(result)
+        provider["skipped_models"] = skipped
+    except Exception as exc:
+        provider["error"] = str(exc)
+    return provider
+
+
+def scan_huggingface():
+    root = Path.home() / ".cache" / "huggingface" / "hub"
+    files = []
+    total_size = 0
+    if root.exists():
+        for path in sorted(root.glob("models--*/snapshots/**/*.gguf"))[:50]:
+            try:
+                size = path.stat().st_size
+            except OSError:
+                size = None
+            if size:
+                total_size += size
+            model_dir = path.relative_to(root).parts[0] if path.relative_to(root).parts else ""
+            repo = model_dir.replace("models--", "").replace("--", "/")
+            lmstudio_target = Path.home() / ".lmstudio" / "models" / repo / path.name
+            files.append(
+                {
+                    "name": f"{repo}/{path.name}",
+                    "path": str(path),
+                    "size_bytes": size,
+                    "size_label": format_bytes(size),
+                    "imported_to_lmstudio": lmstudio_target.exists(),
+                }
+            )
+    return {
+        "id": "huggingface",
+        "name": "Hugging Face cache",
+        "installed": root.exists(),
+        "running": None,
+        "endpoint": str(root),
+        "models": [],
+        "files": files,
+        "file_count": len(files),
+        "total_file_size_bytes": total_size,
+        "total_file_size_label": format_bytes(total_size) if total_size else "0 B",
+        "skipped_models": 0,
+        "error": None,
+        "note": "Hugging Face is a model cache, not a running inference provider. Import these files into LM Studio or Ollama before selecting them.",
+    }
+
+
+def scan_providers():
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        lm_future = pool.submit(scan_lmstudio)
+        ol_future = pool.submit(scan_ollama)
+        hf_future = pool.submit(scan_huggingface)
+        providers = [lm_future.result(), ol_future.result(), hf_future.result()]
+    return {
+        "active": get_active_config(),
+        "system": system_memory_info(),
+        "providers": providers,
+    }
+
+
+def start_ollama():
+    if not shutil.which("ollama"):
+        raise RuntimeError("ollama CLI is not installed or not on PATH")
+    try:
+        ollama_api("/api/tags", timeout=1)
+        return {"started": False, "running": True, "message": "Ollama is already running"}
+    except Exception:
+        pass
+    subprocess.Popen(
+        ["ollama", "serve"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    deadline = time.time() + 12
+    while time.time() < deadline:
+        try:
+            ollama_api("/api/tags", timeout=1)
+            return {"started": True, "running": True, "message": "Ollama started"}
+        except Exception:
+            time.sleep(0.4)
+    raise RuntimeError("Ollama did not become ready within 12 seconds")
+
+
+def import_huggingface_model(payload):
+    raw_path = payload.get("path")
+    if not raw_path:
+        raise ValueError("path is required")
+    hf_root = (Path.home() / ".cache" / "huggingface" / "hub").resolve()
+    file_path = Path(os.path.abspath(os.path.expandvars(os.path.expanduser(str(raw_path)))))
+    try:
+        relative = file_path.relative_to(hf_root)
+    except ValueError as exc:
+        raise ValueError("only GGUF files inside the Hugging Face cache can be imported") from exc
+    if file_path.suffix.lower() != ".gguf" or not file_path.is_file():
+        raise ValueError("path must be an existing .gguf file in the Hugging Face cache")
+
+    parts = relative.parts
+    user_repo = "huggingface/imported"
+    if parts and parts[0].startswith("models--"):
+        name_parts = parts[0].split("--")
+        if len(name_parts) >= 3:
+            user_repo = f"{name_parts[1]}/{name_parts[2]}"
+
+    target = Path.home() / ".lmstudio" / "models" / user_repo / file_path.name
+    if target.exists():
+        return {"ok": True, "already_imported": True, "target": str(target), "message": "Model is already imported into LM Studio"}
+
+    lms = Path.home() / ".lmstudio" / "bin" / "lms"
+    if not lms.exists():
+        raise RuntimeError("LM Studio CLI not found at ~/.lmstudio/bin/lms")
+    command = [str(lms), "import", str(file_path), "--user-repo", user_repo, "--hard-link", "-y"]
+    completed = subprocess.run(command, capture_output=True, text=True, timeout=180)
+    output = (completed.stdout + completed.stderr).strip()
+    if completed.returncode != 0:
+        raise RuntimeError(output or f"lms import failed with exit code {completed.returncode}")
+    return {"ok": True, "already_imported": False, "target": str(target), "message": output or "Imported into LM Studio"}
+
+
+def positive_int(value, name):
+    try:
+        number = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be an integer") from exc
+    if number < 1:
+        raise ValueError(f"{name} must be at least 1")
+    return number
+
+
+def optional_positive_int(value, name):
+    if value in (None, "", 0, "0"):
+        return 0
+    return positive_int(value, name)
+
+
+def clean_settings(raw=None):
+    settings = copy.deepcopy(DEFAULT_SETTINGS)
+    current = get_active_config().get("settings") or {}
+    settings.update(current)
+    if raw:
+        settings.update(raw)
+    cleaned = copy.deepcopy(settings)
+    for key in ["context_length", "max_tokens", "parallel", "eval_batch_size", "keep_alive_minutes"]:
+        cleaned[key] = positive_int(cleaned.get(key), key)
+    cleaned["num_experts"] = optional_positive_int(cleaned.get("num_experts"), "num_experts")
+    try:
+        cleaned["temperature"] = float(cleaned.get("temperature"))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("temperature must be a number") from exc
+    for key in ["flash_attention", "offload_kv_cache_to_gpu", "unload_others"]:
+        cleaned[key] = bool(cleaned.get(key))
+    return cleaned
+
+
+def estimate_memory(model, settings, provider):
+    size = int(model.get("size_bytes") or 0)
+    context_length = positive_int(settings.get("context_length"), "context_length")
+    parallel = positive_int(settings.get("parallel"), "parallel") if provider == "lmstudio" else 1
+    kv_cache_estimate = context_length * parallel * 32768
+    overhead = 1024 ** 3
+    return {
+        "model_size_bytes": size,
+        "kv_cache_estimate_bytes": kv_cache_estimate,
+        "overhead_estimate_bytes": overhead,
+        "total_estimate_bytes": size + kv_cache_estimate + overhead,
+    }
+
+
+def resource_warnings(model, settings, provider):
+    estimate = estimate_memory(model, settings, provider)
+    memory = system_memory_info()
+    total = memory.get("memory_total_bytes")
+    available = memory.get("memory_available_estimate_bytes")
+    warnings = []
+    estimated = estimate["total_estimate_bytes"]
+    if total:
+        ratio = estimated / total
+        if ratio >= 0.9:
+            warnings.append(
+                {
+                    "level": "danger",
+                    "text": f"Rough memory estimate is {format_bytes(estimated)}, about {ratio:.0%} of total RAM. This can severely overload the system.",
+                }
+            )
+        elif ratio >= 0.7:
+            warnings.append(
+                {
+                    "level": "warning",
+                    "text": f"Rough memory estimate is {format_bytes(estimated)}, about {ratio:.0%} of total RAM.",
+                }
+            )
+    if available and estimated > available:
+        warnings.append(
+            {
+                "level": "warning",
+                "text": f"Estimate {format_bytes(estimated)} is above the currently available memory estimate {format_bytes(available)}. macOS may reclaim some memory, but expect pressure or swapping.",
+            }
+        )
+    max_context = model.get("max_context_length")
+    if max_context and settings.get("context_length") > max_context:
+        warnings.append(
+            {
+                "level": "warning",
+                "text": f"Context length {settings.get('context_length')} exceeds the advertised maximum {max_context}; the provider may reject or clamp it.",
+            }
+        )
+    if settings.get("max_tokens") > settings.get("context_length"):
+        warnings.append(
+            {
+                "level": "warning",
+                "text": "max_tokens is larger than context_length, so generation may be truncated or fail.",
+            }
+        )
+    if provider == "lmstudio" and settings.get("parallel", 1) > 1:
+        warnings.append(
+            {
+                "level": "warning",
+                "text": "parallel above 1 multiplies context/KV-cache pressure. Use it only when you really need concurrent predictions.",
+            }
+        )
+    return {"warnings": warnings, "estimate": estimate, "system": memory}
+
+
+class PageParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+        self.links = []
+        self.skip_depth = 0
+
+    def handle_starttag(self, tag, attrs):
+        tag = tag.lower()
+        if tag in {"script", "style", "noscript", "svg"}:
+            self.skip_depth += 1
+        if tag == "a":
+            href = dict(attrs).get("href")
+            if href:
+                self.links.append(href)
+        if tag in {"p", "div", "br", "li", "tr", "section", "article", "header", "footer", "h1", "h2", "h3", "h4", "h5", "h6"}:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        tag = tag.lower()
+        if tag in {"script", "style", "noscript", "svg"} and self.skip_depth:
+            self.skip_depth -= 1
+        if tag in {"p", "div", "li", "tr", "section", "article", "header", "footer", "h1", "h2", "h3", "h4", "h5", "h6"}:
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if not self.skip_depth:
+            self.parts.append(data)
+
+    def text(self):
+        raw = "".join(self.parts)
+        raw = re.sub(r"[ \t\r\f\v]+", " ", raw)
+        raw = re.sub(r"\n\s*\n+", "\n\n", raw)
+        return raw.strip()
+
+
+def json_result(**items):
+    return items
+
+
+def expand_path(path):
+    return Path(os.path.expandvars(os.path.expanduser(str(path)))).resolve()
+
+
+def list_folder(path, limit=200):
+    folder = expand_path(path)
+    limit = positive_int(limit, "limit")
+    entries = []
+    with os.scandir(folder) as scan:
+        for entry in scan:
+            try:
+                stat = entry.stat()
+                entries.append(
+                    {
+                        "name": entry.name,
+                        "type": "folder" if entry.is_dir(follow_symlinks=False) else "file",
+                        "size": stat.st_size,
+                    }
+                )
+            except OSError as exc:
+                entries.append({"name": entry.name, "error": str(exc)})
+    entries.sort(key=lambda item: item.get("name", ""))
+    truncated = len(entries) > limit
+    return json_result(path=str(folder), entries=entries[:limit], truncated=truncated, count=len(entries))
+
+
+def read_file(path, max_chars=20000):
+    file_path = expand_path(path)
+    max_chars = positive_int(max_chars, "max_chars")
+    with open(file_path, "r", encoding="utf-8", errors="replace") as handle:
+        content = handle.read(max_chars + 1)
+    truncated = len(content) > max_chars
+    if truncated:
+        content = content[:max_chars]
+    return json_result(path=str(file_path), content=content, truncated=truncated, characters=len(content))
+
+
+def write_file(path, content, append=False):
+    file_path = expand_path(path)
+    file_path.parent.mkdir(parents=True, exist_ok=True)
+    mode = "a" if append else "w"
+    with open(file_path, mode, encoding="utf-8") as handle:
+        written = handle.write(str(content))
+    return json_result(path=str(file_path), written_characters=written, append=bool(append))
+
+
+def create_folder(path):
+    folder = expand_path(path)
+    folder.mkdir(parents=True, exist_ok=True)
+    return json_result(path=str(folder), created=True)
+
+
+def decode_body(raw, content_type):
+    charset = "utf-8"
+    match = re.search(r"charset=([^;]+)", content_type or "", re.I)
+    if match:
+        charset = match.group(1).strip().strip('"')
+    try:
+        return raw.decode(charset, errors="replace")
+    except LookupError:
+        return raw.decode("utf-8", errors="replace")
+
+
+def fetch_url(url, max_chars=20000, max_bytes=1000000):
+    max_chars = positive_int(max_chars, "max_chars")
+    max_bytes = positive_int(max_bytes, "max_bytes")
+    request = urllib.request.Request(str(url), headers={"User-Agent": "lmstudio-local-agent/1.0"})
+    with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT) as response:
+        raw = response.read(max_bytes + 1)
+        status = getattr(response, "status", None)
+        final_url = response.geturl()
+        content_type = response.headers.get("content-type", "")
+    bytes_truncated = len(raw) > max_bytes
+    raw = raw[:max_bytes]
+    body = decode_body(raw, content_type)
+    links = []
+    if "html" in content_type.lower() or "<html" in body[:1000].lower():
+        parser = PageParser()
+        parser.feed(body)
+        text = parser.text()
+        links = parser.links
+    else:
+        text = body
+    text_truncated = len(text) > max_chars
+    if text_truncated:
+        text = text[:max_chars]
+    return json_result(
+        url=str(url),
+        final_url=final_url,
+        status=status,
+        content_type=content_type,
+        text=text,
+        links=links[:200],
+        truncated=text_truncated or bytes_truncated,
+    )
+
+
+def crawl_website(start_url, max_pages=5, max_chars_per_page=12000, same_site_only=True):
+    max_pages = positive_int(max_pages, "max_pages")
+    start_url = str(start_url)
+    queue = [start_url]
+    seen = set()
+    pages = []
+    errors = []
+    start_host = urllib.parse.urlparse(start_url).netloc.lower()
+
+    while queue and len(pages) < max_pages:
+        url = urllib.parse.urldefrag(queue.pop(0))[0]
+        if url in seen:
+            continue
+        seen.add(url)
+        try:
+            page = fetch_url(url, max_chars=max_chars_per_page)
+            pages.append(page)
+            final_host = urllib.parse.urlparse(page.get("final_url", url)).netloc.lower()
+            for link in page.get("links", []):
+                absolute = urllib.parse.urljoin(page.get("final_url", url), link)
+                absolute = urllib.parse.urldefrag(absolute)[0]
+                parsed = urllib.parse.urlparse(absolute)
+                if parsed.scheme not in {"http", "https"}:
+                    continue
+                if same_site_only and parsed.netloc.lower() not in {start_host, final_host}:
+                    continue
+                if absolute not in seen and absolute not in queue:
+                    queue.append(absolute)
+        except Exception as exc:
+            errors.append({"url": url, "error": str(exc)})
+
+    return json_result(
+        start_url=start_url,
+        pages_crawled=len(pages),
+        pages=pages,
+        errors=errors,
+        queued_urls_remaining=len(queue),
+        same_site_only=bool(same_site_only),
+    )
+
+
+TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "list_folder",
+            "description": "List files and subfolders in a folder.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Folder path."},
+                    "limit": {"type": "integer", "description": "Maximum entries to return.", "default": 200},
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_file",
+            "description": "Read a UTF-8 text file.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "File path."},
+                    "max_chars": {"type": "integer", "description": "Maximum characters to return.", "default": 20000},
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "write_file",
+            "description": "Write text to a file. Overwrites by default; set append to true to append. Parent folders are created.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "File path."},
+                    "content": {"type": "string", "description": "Exact text to write."},
+                    "append": {"type": "boolean", "description": "Append instead of overwrite.", "default": False},
+                },
+                "required": ["path", "content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "create_folder",
+            "description": "Create a folder, including missing parent folders.",
+            "parameters": {
+                "type": "object",
+                "properties": {"path": {"type": "string", "description": "Folder path."}},
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "fetch_url",
+            "description": "Fetch one web page or text web resource and return extracted text plus links.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string", "description": "HTTP or HTTPS URL."},
+                    "max_chars": {"type": "integer", "description": "Maximum text characters to return.", "default": 20000},
+                },
+                "required": ["url"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "crawl_website",
+            "description": "Breadth-first crawl web pages starting from a URL and return extracted text plus links for each page.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "start_url": {"type": "string", "description": "HTTP or HTTPS URL where crawling starts."},
+                    "max_pages": {"type": "integer", "description": "Maximum pages to crawl.", "default": 5},
+                    "max_chars_per_page": {"type": "integer", "description": "Maximum text characters per page.", "default": 12000},
+                    "same_site_only": {"type": "boolean", "description": "Only follow links on the starting site.", "default": True},
+                },
+                "required": ["start_url"],
+            },
+        },
+    },
+]
+
+TOOL_FUNCTIONS = {
+    "list_folder": list_folder,
+    "read_file": read_file,
+    "write_file": write_file,
+    "create_folder": create_folder,
+    "fetch_url": fetch_url,
+    "crawl_website": crawl_website,
+}
+
+
+def content_to_text(content):
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        pieces = []
+        for item in content:
+            if isinstance(item, dict):
+                pieces.append(str(item.get("text", "")))
+            else:
+                pieces.append(str(item))
+        return "".join(pieces)
+    return str(content)
+
+
+def convert_messages_for_ollama(messages):
+    converted = []
+    for message in messages:
+        item = copy.deepcopy(message)
+        if item.get("role") == "assistant" and item.get("tool_calls"):
+            for call in item["tool_calls"]:
+                function = call.get("function") or {}
+                arguments = function.get("arguments")
+                if isinstance(arguments, str):
+                    try:
+                        function["arguments"] = json.loads(arguments)
+                    except Exception:
+                        function["arguments"] = {}
+        if item.get("role") == "tool" and item.get("name"):
+            item["tool_name"] = item.get("name")
+        converted.append(item)
+    return converted
+
+
+def lmstudio_chat_request(messages, config):
+    settings = config["settings"]
+    payload = {
+        "model": config["model"],
+        "messages": messages,
+        "tools": TOOLS,
+        "tool_choice": "auto",
+        "temperature": settings["temperature"],
+        "max_tokens": settings["max_tokens"],
+    }
+    headers = {"Content-Type": "application/json"}
+    if LM_API_TOKEN:
+        headers["Authorization"] = f"Bearer {LM_API_TOKEN}"
+    return http_json(
+        "POST",
+        f"{LM_STUDIO_URL}/chat/completions",
+        payload=payload,
+        headers=headers,
+        timeout=LM_TIMEOUT,
+    )
+
+
+def ollama_chat_request(messages, config):
+    settings = config["settings"]
+    payload = {
+        "model": config["model"],
+        "messages": convert_messages_for_ollama(messages),
+        "tools": TOOLS,
+        "stream": False,
+        "options": {
+            "num_ctx": settings["context_length"],
+            "temperature": settings["temperature"],
+            "num_predict": settings["max_tokens"],
+        },
+        "keep_alive": f"{settings['keep_alive_minutes']}m",
+    }
+    data = ollama_api("/api/chat", method="POST", payload=payload, timeout=LM_TIMEOUT)
+    return {"choices": [{"message": data.get("message") or {}}], "raw_provider_response": data}
+
+
+def chat_request(messages):
+    config = get_active_config()
+    provider = config.get("provider")
+    if provider == "ollama":
+        return ollama_chat_request(messages, config)
+    if provider == "lmstudio":
+        return lmstudio_chat_request(messages, config)
+    raise RuntimeError(f"Unknown active provider: {provider}")
+
+
+def fallback_tool_calls(content):
+    text = (content or "").strip()
+    candidates = []
+    if text.startswith("{") and text.endswith("}"):
+        candidates.append(text)
+    candidates.extend(match.group(1).strip() for match in re.finditer(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", text, re.S))
+    calls = []
+    for index, candidate in enumerate(candidates):
+        try:
+            parsed = json.loads(candidate)
+        except Exception:
+            continue
+        name = parsed.get("name")
+        arguments = parsed.get("arguments") or {}
+        if name in TOOL_FUNCTIONS and isinstance(arguments, dict):
+            calls.append(
+                {
+                    "id": f"fallback_tool_call_{index + 1}",
+                    "type": "function",
+                    "function": {"name": name, "arguments": json.dumps(arguments)},
+                }
+            )
+            break
+    return calls
+
+
+def normalize_tool_calls(message):
+    normalized = []
+    for index, call in enumerate(message.get("tool_calls") or []):
+        function = call.get("function") or {}
+        normalized.append(
+            {
+                "id": call.get("id") or f"tool_call_{index + 1}",
+                "type": "function",
+                "function": {
+                    "name": function.get("name") or "",
+                    "arguments": function.get("arguments")
+                    if isinstance(function.get("arguments"), str)
+                    else json.dumps(function.get("arguments") or {}),
+                },
+            }
+        )
+    if not normalized:
+        normalized = fallback_tool_calls(content_to_text(message.get("content")))
+    return normalized
+
+
+def execute_tool(name, arguments):
+    function = TOOL_FUNCTIONS.get(name)
+    if function is None:
+        return {"error": f"Unknown tool: {name}"}
+    try:
+        return function(**arguments)
+    except Exception as exc:
+        return {"error": f"{type(exc).__name__}: {exc}"}
+
+
+def compact_json(value, limit=1600):
+    text = json.dumps(value, ensure_ascii=False)
+    if len(text) > limit:
+        return text[:limit] + "…"
+    return text
+
+
+conversation_lock = threading.Lock()
+conversation = [{"role": "system", "content": SYSTEM_PROMPT}]
+
+
+def reset_conversation():
+    global conversation
+    with conversation_lock:
+        conversation = [{"role": "system", "content": SYSTEM_PROMPT}]
+
+
+def markdown_preview_for_tool(name, arguments, result):
+    if result.get("error"):
+        return None
+    path = str(arguments.get("path") or result.get("path") or "")
+    if not path.lower().endswith(".md"):
+        return None
+    content = None
+    if name == "write_file":
+        content = str(arguments.get("content", ""))
+    elif name == "read_file":
+        content = str(result.get("content", ""))
+    if content is None:
+        return None
+    truncated = len(content) > 50000
+    return {"path": path, "content": content[:50000], "truncated": truncated}
+
+
+def run_agent(user_text):
+    global conversation
+    with conversation_lock:
+        conversation.append({"role": "user", "content": user_text})
+        activity = []
+        markdown_previews = []
+
+        for round_number in range(MAX_TOOL_ROUNDS):
+            completion = chat_request(conversation)
+            choice = (completion.get("choices") or [{}])[0]
+            message = choice.get("message") or {}
+            text = content_to_text(message.get("content"))
+            tool_calls = normalize_tool_calls(message)
+
+            assistant_message = {"role": "assistant", "content": text}
+            if tool_calls:
+                assistant_message["tool_calls"] = tool_calls
+            conversation.append(assistant_message)
+
+            if not tool_calls:
+                return {
+                    "reply": text,
+                    "activity": activity,
+                    "markdown_previews": markdown_previews,
+                    "rounds": round_number + 1,
+                }
+
+            for call in tool_calls:
+                name = call["function"]["name"]
+                raw_arguments = call["function"].get("arguments") or "{}"
+                try:
+                    arguments = json.loads(raw_arguments) if isinstance(raw_arguments, str) else raw_arguments
+                    if not isinstance(arguments, dict):
+                        raise ValueError("tool arguments must be a JSON object")
+                except Exception as exc:
+                    arguments = {}
+                    result = {"error": f"Invalid tool arguments: {exc}", "raw_arguments": raw_arguments}
+                else:
+                    result = execute_tool(name, arguments)
+
+                preview = markdown_preview_for_tool(name, arguments, result)
+                if preview:
+                    markdown_previews.append(preview)
+                activity.append(
+                    {
+                        "round": round_number + 1,
+                        "tool": name,
+                        "arguments": arguments,
+                        "result_preview": compact_json(result),
+                    }
+                )
+                conversation.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call["id"],
+                        "name": name,
+                        "content": json.dumps(result, ensure_ascii=False),
+                    }
+                )
+
+        return {
+            "reply": f"Stopped after {MAX_TOOL_ROUNDS} tool rounds without a final answer.",
+            "activity": activity,
+            "markdown_previews": markdown_previews,
+            "rounds": MAX_TOOL_ROUNDS,
+        }
+
+
+def model_is_tool_ready_lmstudio(item):
+    return item.get("type") == "llm" and (item.get("capabilities") or {}).get("trained_for_tool_use") is True
+
+
+def unload_all_lmstudio_models():
+    data = lmstudio_api("/api/v1/models", timeout=10)
+    unloaded = []
+    errors = []
+    for item in data.get("models", []):
+        for instance in item.get("loaded_instances") or []:
+            instance_id = instance.get("id")
+            if not instance_id:
+                continue
+            try:
+                lmstudio_api("/api/v1/models/unload", method="POST", payload={"instance_id": instance_id}, timeout=30)
+                unloaded.append(instance_id)
+            except Exception as exc:
+                errors.append(f"{instance_id}: {exc}")
+    return unloaded, errors
+
+
+def unload_all_ollama_models(except_model=None):
+    running = ollama_api("/api/ps", timeout=5).get("models", [])
+    unloaded = []
+    errors = []
+    for item in running:
+        name = item.get("name") or item.get("model")
+        if not name or name == except_model:
+            continue
+        try:
+            ollama_api("/api/generate", method="POST", payload={"model": name, "keep_alive": 0, "stream": False}, timeout=30)
+            unloaded.append(name)
+        except Exception as exc:
+            errors.append(f"{name}: {exc}")
+    return unloaded, errors
+
+
+def load_lmstudio_model(model_key, settings):
+    data = lmstudio_api("/api/v1/models", timeout=10)
+    models = data.get("models", [])
+    selected = next((item for item in models if item.get("key") == model_key), None)
+    if not selected:
+        raise RuntimeError(f"LM Studio model not found: {model_key}")
+    if not model_is_tool_ready_lmstudio(selected):
+        raise RuntimeError(f"LM Studio model is not marked tool-use ready: {model_key}")
+
+    resource_info = resource_warnings(
+        {
+            "size_bytes": selected.get("size_bytes"),
+            "max_context_length": selected.get("max_context_length"),
+        },
+        settings,
+        "lmstudio",
+    )
+
+    unloaded = []
+    unload_errors = []
+    if settings["unload_others"]:
+        try:
+            cross_unloaded, cross_errors = unload_all_ollama_models()
+            unloaded.extend(cross_unloaded)
+            unload_errors.extend(cross_errors)
+        except Exception as exc:
+            unload_errors.append(f"ollama: {exc}")
+
+    for item in models:
+        for instance in item.get("loaded_instances") or []:
+            if settings["unload_others"] or item.get("key") == model_key:
+                instance_id = instance.get("id")
+                if instance_id:
+                    try:
+                        lmstudio_api("/api/v1/models/unload", method="POST", payload={"instance_id": instance_id}, timeout=30)
+                        unloaded.append(instance_id)
+                    except Exception as exc:
+                        unload_errors.append(f"{instance_id}: {exc}")
+
+    payload = {
+        "model": model_key,
+        "context_length": settings["context_length"],
+        "parallel": settings["parallel"],
+        "eval_batch_size": settings["eval_batch_size"],
+        "flash_attention": settings["flash_attention"],
+        "offload_kv_cache_to_gpu": settings["offload_kv_cache_to_gpu"],
+        "echo_load_config": True,
+    }
+    if settings.get("num_experts"):
+        payload["num_experts"] = settings["num_experts"]
+    response = lmstudio_api("/api/v1/models/load", method="POST", payload=payload, timeout=180)
+    active = set_active_config("lmstudio", model_key, settings)
+    return {
+        "ok": True,
+        "provider": "lmstudio",
+        "model": model_key,
+        "active": active,
+        "unloaded": unloaded,
+        "unload_errors": unload_errors,
+        "load_response": response,
+        **resource_info,
+    }
+
+
+def load_ollama_model(model_key, settings):
+    tags = ollama_api("/api/tags", timeout=5)
+    selected = next((item for item in tags.get("models", []) if (item.get("name") or item.get("model")) == model_key), None)
+    if not selected:
+        raise RuntimeError(f"Ollama model not found: {model_key}")
+    show = ollama_api("/api/show", method="POST", payload={"model": model_key}, timeout=8)
+    capabilities = show.get("capabilities") or selected.get("capabilities") or []
+    if "tools" not in capabilities:
+        raise RuntimeError(f"Ollama model is not marked tool-use ready: {model_key}")
+
+    resource_info = resource_warnings(
+        {
+            "size_bytes": selected.get("size"),
+            "max_context_length": ollama_context_length(show),
+        },
+        settings,
+        "ollama",
+    )
+
+    unloaded = []
+    unload_errors = []
+    if settings["unload_others"]:
+        try:
+            cross_unloaded, cross_errors = unload_all_lmstudio_models()
+            unloaded.extend(cross_unloaded)
+            unload_errors.extend(cross_errors)
+        except Exception as exc:
+            unload_errors.append(f"lmstudio: {exc}")
+        ollama_unloaded, ollama_errors = unload_all_ollama_models(except_model=model_key)
+        unloaded.extend(ollama_unloaded)
+        unload_errors.extend(ollama_errors)
+
+    payload = {
+        "model": model_key,
+        "prompt": "",
+        "stream": False,
+        "keep_alive": f"{settings['keep_alive_minutes']}m",
+        "options": {"num_ctx": settings["context_length"]},
+    }
+    response = ollama_api("/api/generate", method="POST", payload=payload, timeout=180)
+    active = set_active_config("ollama", model_key, settings)
+    return {
+        "ok": True,
+        "provider": "ollama",
+        "model": model_key,
+        "active": active,
+        "unloaded": unloaded,
+        "unload_errors": unload_errors,
+        "load_response": {"done": response.get("done"), "done_reason": response.get("done_reason")},
+        **resource_info,
+    }
+
+
+def load_selected_model(payload):
+    provider = str(payload.get("provider") or "")
+    model = str(payload.get("model") or "")
+    if not provider or not model:
+        raise ValueError("provider and model are required")
+    settings = clean_settings(payload.get("settings") or {})
+    if provider == "lmstudio":
+        result = load_lmstudio_model(model, settings)
+    elif provider == "ollama":
+        result = load_ollama_model(model, settings)
+    else:
+        raise ValueError(f"Unsupported provider: {provider}")
+    reset_conversation()
+    result["conversation_reset"] = True
+    return result
+
+
+def unload_active_model():
+    config = get_active_config()
+    provider = config["provider"]
+    model = config["model"]
+    if provider == "lmstudio":
+        data = lmstudio_api("/api/v1/models", timeout=10)
+        unloaded = []
+        for item in data.get("models", []):
+            if item.get("key") != model:
+                continue
+            for instance in item.get("loaded_instances") or []:
+                instance_id = instance.get("id")
+                if instance_id:
+                    lmstudio_api("/api/v1/models/unload", method="POST", payload={"instance_id": instance_id}, timeout=30)
+                    unloaded.append(instance_id)
+        return {"ok": True, "unloaded": unloaded}
+    if provider == "ollama":
+        ollama_api("/api/generate", method="POST", payload={"model": model, "keep_alive": 0, "stream": False}, timeout=30)
+        return {"ok": True, "unloaded": [model]}
+    raise RuntimeError(f"Unknown active provider: {provider}")
+
+
+class AgentHandler(BaseHTTPRequestHandler):
+    server_version = "LocalLLMAgent/2.0"
+
+    def log_message(self, format, *args):
+        print("%s - %s" % (self.address_string(), format % args))
+
+    def send_bytes(self, status, body, content_type):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_json(self, status, value):
+        self.send_bytes(status, json.dumps(value, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+
+    def read_json_body(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(length)
+        return json.loads(raw.decode("utf-8"))
+
+    def require_json_content_type(self):
+        content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+        if content_type != "application/json":
+            self.send_json(415, {"error": "Content-Type must be application/json"})
+            return False
+        return True
+
+    def serve_static(self, filename, content_type):
+        path = BASE_DIR / "static" / filename
+        try:
+            body = path.read_bytes()
+        except OSError:
+            self.send_json(404, {"error": "not found"})
+            return
+        self.send_bytes(200, body, content_type)
+
+    def do_GET(self):
+        path = urllib.parse.urlparse(self.path).path
+        if path == "/":
+            self.serve_static("index.html", "text/html; charset=utf-8")
+        elif path == "/static/app.js":
+            self.serve_static("app.js", "text/javascript; charset=utf-8")
+        elif path == "/static/style.css":
+            self.serve_static("style.css", "text/css; charset=utf-8")
+        elif path == "/health":
+            active = get_active_config()
+            self.send_json(
+                200,
+                {
+                    "ok": True,
+                    "active": active,
+                    "lm_studio_url": LM_STUDIO_URL,
+                    "ollama_url": OLLAMA_URL,
+                    "lmstudio_token_configured": not token_is_missing(),
+                    "tools": sorted(TOOL_FUNCTIONS),
+                },
+            )
+        elif path == "/api/models/scan":
+            try:
+                self.send_json(200, scan_providers())
+            except Exception as exc:
+                self.send_json(500, {"error": f"{type(exc).__name__}: {exc}"})
+        elif path == "/api/readme":
+            try:
+                content = (BASE_DIR / "README.md").read_text(encoding="utf-8")
+                self.send_json(200, {"path": str(BASE_DIR / "README.md"), "content": content})
+            except Exception as exc:
+                self.send_json(500, {"error": f"{type(exc).__name__}: {exc}"})
+        else:
+            self.send_json(404, {"error": "not found"})
+
+    def do_POST(self):
+        path = urllib.parse.urlparse(self.path).path
+        if path == "/reset":
+            reset_conversation()
+            self.send_json(200, {"ok": True})
+            return
+        if not self.require_json_content_type():
+            return
+        try:
+            data = self.read_json_body()
+            if path == "/chat":
+                message = str(data.get("message", "")).strip()
+                if not message:
+                    self.send_json(400, {"error": "message is required"})
+                    return
+                active = get_active_config()
+                if active["provider"] == "lmstudio" and token_is_missing():
+                    self.send_json(400, {"error": "LM_API_TOKEN is missing. Paste your LM Studio API token into .env and restart this app."})
+                    return
+                result = run_agent(message)
+                self.send_json(200, result)
+            elif path == "/api/model/load":
+                self.send_json(200, load_selected_model(data))
+            elif path == "/api/model/unload":
+                self.send_json(200, unload_active_model())
+            elif path == "/api/providers/ollama/start":
+                self.send_json(200, start_ollama())
+            elif path == "/api/providers/huggingface/import":
+                self.send_json(200, import_huggingface_model(data))
+            else:
+                self.send_json(404, {"error": "not found"})
+        except Exception as exc:
+            self.send_json(500, {"error": f"{type(exc).__name__}: {exc}"})
+
+
+def main():
+    server = ThreadingHTTPServer((AGENT_HOST, AGENT_PORT), AgentHandler)
+    active = get_active_config()
+    print(f"Local LLM agent running at http://{AGENT_HOST}:{AGENT_PORT}")
+    print(f"Active model: {active['provider']} / {active['model']}")
+    if active["provider"] == "lmstudio" and token_is_missing():
+        print("LM_API_TOKEN is missing. Paste it into .env and restart this app.")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopping.")
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

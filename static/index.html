@@ -1,0 +1,135 @@
+<!doctype html>
+<!-- Copyright (C) 2026 Local LLM Agent contributors -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Local LLM Agent</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Local LLM Agent</h1>
+      <div id="activeModel" class="active-model">model not checked yet</div>
+    </div>
+    <div class="header-actions">
+      <button id="readmeButton" type="button">README</button>
+      <button id="settingsButton" type="button">Settings / models</button>
+      <button id="reset" type="button">Reset chat</button>
+    </div>
+  </header>
+
+  <main id="chat"></main>
+  <div id="status"></div>
+
+  <form id="form">
+    <textarea id="input" placeholder="Ask the agent to inspect files, write Markdown files, or crawl the web…" autofocus></textarea>
+    <button id="send" type="submit">Send</button>
+  </form>
+
+  <div id="readmeModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="readmeTitle">
+    <div class="modal-card readme-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="readmeTitle">README</h2>
+          <div class="small-note">Quick guide for chat, tools, models, and settings.</div>
+        </div>
+        <button id="closeReadme" type="button">Close</button>
+      </div>
+
+      <div class="modal-nav" aria-label="README navigation">
+        <button id="readmeBackChat" type="button" class="link-button">← Back to chat</button>
+        <button id="readmeOpenSettings" type="button" class="link-button">Open settings / models</button>
+      </div>
+
+      <div id="readmeStatus" class="small-note">Loading README…</div>
+      <div id="readmeContent" class="markdown-body readme-content"></div>
+    </div>
+  </div>
+
+  <div id="settingsModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="settingsTitle">Model settings</h2>
+          <div class="small-note">Only models advertising tool/function-calling support are selectable.</div>
+        </div>
+        <button id="closeSettings" type="button">Close</button>
+      </div>
+
+      <div class="modal-nav" aria-label="Settings navigation">
+        <button id="settingsBackChat" type="button" class="link-button">← Back to chat</button>
+        <button id="settingsOpenReadme" type="button" class="link-button">Open README</button>
+      </div>
+
+      <div class="toolbar-row">
+        <button id="scanModels" type="button">Update model list</button>
+        <span id="scanStatus" class="small-note"></span>
+      </div>
+
+      <div id="providerStatus" class="provider-status"></div>
+
+      <label class="field wide">
+        <span>Tool-use-ready local model</span>
+        <select id="modelSelect"></select>
+      </label>
+
+      <div id="modelDetails" class="model-details"></div>
+      <div id="resourceWarnings" class="warnings"></div>
+
+      <div class="settings-grid">
+        <label class="field">
+          <span>Context tokens</span>
+          <input id="contextLength" type="number" min="1" step="1" value="65536">
+        </label>
+        <label class="field">
+          <span>Max output tokens</span>
+          <input id="maxTokens" type="number" min="1" step="1" value="2048">
+        </label>
+        <label class="field">
+          <span>Temperature</span>
+          <input id="temperature" type="number" step="any" value="0.2">
+        </label>
+        <label class="field lmstudio-only">
+          <span>Parallel predictions</span>
+          <input id="parallel" type="number" min="1" step="1" value="1">
+        </label>
+        <label class="field lmstudio-only">
+          <span>Eval batch size</span>
+          <input id="evalBatchSize" type="number" min="1" step="1" value="512">
+        </label>
+        <label class="field lmstudio-only">
+          <span>MoE experts (0 = auto)</span>
+          <input id="numExperts" type="number" min="0" step="1" value="0">
+        </label>
+        <label class="field ollama-only">
+          <span>Ollama keep alive (minutes)</span>
+          <input id="keepAliveMinutes" type="number" min="1" step="1" value="30">
+        </label>
+      </div>
+
+      <div class="checkbox-row lmstudio-only">
+        <label><input id="flashAttention" type="checkbox" checked> flash attention</label>
+        <label><input id="offloadKv" type="checkbox" checked> KV cache on GPU</label>
+      </div>
+      <div class="checkbox-row">
+        <label><input id="unloadOthers" type="checkbox" checked> unload other loaded models before loading</label>
+      </div>
+
+      <div class="small-note">
+        Warnings are advisory, not walls. Loading proceeds even when a warning is shown.
+      </div>
+
+      <div class="modal-actions">
+        <button id="loadModel" type="button" class="primary">Load / apply</button>
+        <button id="unloadModel" type="button">Unload active</button>
+      </div>
+      <div id="loadStatus" class="load-status"></div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
