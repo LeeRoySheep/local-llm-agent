@@ -34,9 +34,10 @@ If you change the macOS launcher, also run:
 ```bash
 ./scripts/build_mac_app.sh
 ./scripts/build_dmg.sh
+bash -n scripts/install_mac_app.sh
 ```
 
-and inspect the generated `dist/Local LLM Agent.app` bundle and `dist/LocalLLMAgent-0.1.0.dmg` image.
+and inspect the generated `dist/Local LLM Agent.app` bundle and DMG image.
 
 ## Style
 

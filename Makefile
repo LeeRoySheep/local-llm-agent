@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Local LLM Agent contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-.PHONY: run test check app dmg clean
+.PHONY: run test check app dmg install install-system clean
 
 run:
 	python3 app.py
@@ -17,6 +17,12 @@ app:
 
 dmg:
 	./scripts/build_dmg.sh
+
+install:
+	./scripts/install_mac_app.sh --user
+
+install-system:
+	./scripts/install_mac_app.sh --system
 
 clean:
 	rm -rf build dist __pycache__ tests/__pycache__

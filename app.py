@@ -1387,6 +1387,11 @@ class AgentHandler(BaseHTTPRequestHandler):
                 self.send_json(200, start_ollama())
             elif path == "/api/providers/huggingface/import":
                 self.send_json(200, import_huggingface_model(data))
+            elif path == "/api/server/stop":
+                self.send_json(200, {"ok": True, "stopping": True})
+                shutdown_timer = threading.Timer(0.35, self.server.shutdown)
+                shutdown_timer.daemon = True
+                shutdown_timer.start()
             else:
                 self.send_json(404, {"error": "not found"})
         except Exception as exc:

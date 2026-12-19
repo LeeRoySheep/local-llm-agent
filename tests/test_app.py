@@ -3,7 +3,9 @@
 import json
 import sys
 import tempfile
+import threading
 import unittest
+import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -120,6 +122,32 @@ class FileToolTests(unittest.TestCase):
             {"path": "/tmp/example.txt"},
         )
         self.assertIsNone(preview)
+
+
+class ServerStopTests(unittest.TestCase):
+    def test_stop_endpoint_shuts_down_server(self):
+        original_log_message = app.AgentHandler.log_message
+        app.AgentHandler.log_message = lambda *args: None
+        server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.AgentHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        try:
+            thread.start()
+            port = server.server_address[1]
+            request = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/server/stop",
+                data=b"{}",
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(request, timeout=5) as response:
+                result = json.loads(response.read().decode("utf-8"))
+            self.assertTrue(result["ok"])
+            self.assertTrue(result["stopping"])
+            thread.join(timeout=4)
+            self.assertFalse(thread.is_alive())
+        finally:
+            app.AgentHandler.log_message = original_log_message
+            server.server_close()
 
 
 class UtilityTests(unittest.TestCase):

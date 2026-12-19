@@ -34,6 +34,8 @@ button:hover { background: #303846; }
 button:disabled { opacity: .55; cursor: wait; }
 button.primary { background: #2463a9; border-color: #3d83cf; }
 button.primary:hover { background: #2d72bd; }
+button.stop-button { border-color: #884650; color: #ffb8c0; }
+button.stop-button:hover { background: #47202a; }
 .header-actions { display: flex; gap: 8px; align-items: center; }
 .active-model { color: #93a1b4; font-size: 12px; max-width: 620px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .link-button {

@@ -18,6 +18,7 @@ const readmeBackChat = document.getElementById('readmeBackChat');
 const readmeOpenSettings = document.getElementById('readmeOpenSettings');
 const readmeStatus = document.getElementById('readmeStatus');
 const readmeContent = document.getElementById('readmeContent');
+const stopServerButton = document.getElementById('stopServer');
 const scanModelsButton = document.getElementById('scanModels');
 const scanStatus = document.getElementById('scanStatus');
 const providerStatus = document.getElementById('providerStatus');
@@ -308,6 +309,19 @@ document.getElementById('reset').addEventListener('click', async () => {
   await fetch('/reset', {method: 'POST'});
   chat.innerHTML = '';
   statusBox.textContent = '';
+});
+
+stopServerButton.addEventListener('click', async () => {
+  stopServerButton.disabled = true;
+  sendButton.disabled = true;
+  input.disabled = true;
+  statusBox.textContent = 'Stopping server…';
+  try {
+    await postJson('/api/server/stop', {});
+    statusBox.textContent = 'Server stopped. You can close this tab.';
+  } catch (error) {
+    statusBox.textContent = 'Server is stopping or the connection was closed.';
+  }
 });
 
 function formatBytes(value) {

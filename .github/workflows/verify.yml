@@ -24,6 +24,9 @@ jobs:
       - name: Check JavaScript syntax
         run: node --check static/app.js
 
+      - name: Check installer syntax
+        run: bash -n scripts/install_mac_app.sh
+
       - name: Build macOS app and disk image
         run: ./scripts/build_dmg.sh
 

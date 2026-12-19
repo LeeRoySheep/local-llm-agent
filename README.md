@@ -44,6 +44,8 @@ File operations run with the operating-system permissions of the user running th
 - Model loading and switching from the web interface
 - Advisory resource warnings for memory pressure and oversized settings
 - macOS `.app` launcher build script
+- Install script for `/Applications` or `~/Applications`
+- Stop-server button in the web interface
 - Python standard-library-only runtime
 
 ## Requirements
@@ -95,12 +97,38 @@ To build a distributable disk image:
 This creates:
 
 ```text
-dist/LocalLLMAgent-0.1.0.dmg
+dist/LocalLLMAgent-<version>.dmg
 ```
 
 The app launcher opens a Terminal window running the local server and then opens the chat in your default browser. Keep the Terminal window open while using the agent. Press `Ctrl+C` in that window or close the window to stop the server.
 
 The app is unsigned and unnotarized, which is normal for a locally built open-source project. Locally built copies normally open directly; downloaded unsigned copies may require right-click → **Open** depending on the recipient's Gatekeeper settings.
+
+## Install into Applications
+
+Install for all users of this Mac so the icon appears in Launchpad and Spotlight:
+
+```bash
+./scripts/install_mac_app.sh --system
+```
+
+or:
+
+```bash
+make install-system
+```
+
+Install only for the current user:
+
+```bash
+./scripts/install_mac_app.sh --user
+```
+
+When updating an already installed copy, add `--replace`:
+
+```bash
+./scripts/install_mac_app.sh --system --replace
+```
 
 The app bundle does **not** contain your private `.env` or API token. On first launch it creates:
 
@@ -138,6 +166,8 @@ Runtime provider/model selections are stored in `.agent_state.json`.
 |---|---|---|
 | Chat header | **README** | Opens the rendered in-app guide |
 | Chat header | **Settings / models** | Opens provider scanning, model selection, and load settings |
+| Chat header | **Reset chat** | Clears the current conversation |
+| Chat header | **Stop server** | Stops the local agent server |
 | Settings dialog | **← Back to chat** | Returns to the chat |
 | Settings dialog | **Open README** | Switches from settings to the guide |
 | README dialog | **← Back to chat** | Returns to the chat |
