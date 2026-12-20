@@ -9,25 +9,6 @@
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <div id="authView" class="auth-view hidden">
-    <div class="auth-card">
-      <h1>Local LLM Agent</h1>
-      <p id="authPrompt">Create or enter the local password to continue.</p>
-      <form id="authForm">
-        <label class="field wide">
-          <span>Password</span>
-          <input id="authPassword" type="password" autocomplete="current-password" required>
-        </label>
-        <label id="authConfirmRow" class="field wide hidden">
-          <span>Confirm password</span>
-          <input id="authConfirm" type="password" autocomplete="new-password">
-        </label>
-        <button id="authSubmit" type="submit" class="primary">Unlock</button>
-      </form>
-      <div id="authStatus" class="small-note"></div>
-    </div>
-  </div>
-
   <header>
     <div>
       <h1>Local LLM Agent</h1>
@@ -37,7 +18,6 @@
       <button id="readmeButton" type="button">README</button>
       <button id="settingsButton" type="button">Settings / models</button>
       <button id="reset" type="button">Reset chat</button>
-      <button id="logoutButton" type="button">Log out</button>
       <button id="stopServer" type="button" class="stop-button">Stop server</button>
     </div>
   </header>

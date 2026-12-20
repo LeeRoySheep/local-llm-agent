@@ -5,7 +5,6 @@ import sys
 import tempfile
 import threading
 import unittest
-import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -198,68 +197,28 @@ class FileToolTests(unittest.TestCase):
         self.assertIn("presets", payload)
 
 
-class AuthTests(unittest.TestCase):
-    def test_password_setup_and_verification_do_not_store_plain_text(self):
-        original_auth_path = app.AUTH_PATH
-        try:
-            with tempfile.TemporaryDirectory() as directory:
-                app.AUTH_PATH = Path(directory) / "auth.json"
-                app.create_local_password("correct horse battery staple")
-                self.assertTrue(app.verify_local_password("correct horse battery staple"))
-                self.assertFalse(app.verify_local_password("wrong password"))
-                stored = app.AUTH_PATH.read_text(encoding="utf-8")
-                self.assertNotIn("correct horse battery staple", stored)
-        finally:
-            app.AUTH_PATH = original_auth_path
-
-    def test_sessions_can_be_created_validated_and_destroyed(self):
-        token = app.create_auth_session()
-        self.assertTrue(app.valid_auth_session(token))
-        app.destroy_auth_session(token)
-        self.assertFalse(app.valid_auth_session(token))
-
-
 class ServerStopTests(unittest.TestCase):
-    def test_stop_endpoint_requires_auth_and_shuts_down_server(self):
+    def test_stop_endpoint_shuts_down_server_without_login(self):
         original_log_message = app.AgentHandler.log_message
-        original_auth_path = app.AUTH_PATH
         app.AgentHandler.log_message = lambda *args: None
         server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.AgentHandler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         try:
-            with tempfile.TemporaryDirectory() as directory:
-                app.AUTH_PATH = Path(directory) / "auth.json"
-                app.create_local_password("correct horse battery staple")
-                token = app.create_auth_session()
-                thread.start()
-                port = server.server_address[1]
-
-                unauthenticated = urllib.request.Request(
-                    f"http://127.0.0.1:{port}/api/server/stop",
-                    data=b"{}",
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
-                with self.assertRaises(urllib.error.HTTPError) as raised:
-                    urllib.request.urlopen(unauthenticated, timeout=5)
-                self.assertEqual(raised.exception.code, 401)
-                raised.exception.close()
-                self.assertTrue(thread.is_alive())
-
-                request = urllib.request.Request(
-                    f"http://127.0.0.1:{port}/api/server/stop",
-                    data=b"{}",
-                    headers={"Content-Type": "application/json", "Cookie": f"agent_session={token}"},
-                    method="POST",
-                )
-                with urllib.request.urlopen(request, timeout=5) as response:
-                    result = json.loads(response.read().decode("utf-8"))
-                self.assertTrue(result["ok"])
-                self.assertTrue(result["stopping"])
-                thread.join(timeout=4)
-                self.assertFalse(thread.is_alive())
+            thread.start()
+            port = server.server_address[1]
+            request = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/server/stop",
+                data=b"{}",
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(request, timeout=5) as response:
+                result = json.loads(response.read().decode("utf-8"))
+            self.assertTrue(result["ok"])
+            self.assertTrue(result["stopping"])
+            thread.join(timeout=4)
+            self.assertFalse(thread.is_alive())
         finally:
-            app.AUTH_PATH = original_auth_path
             app.AgentHandler.log_message = original_log_message
             server.server_close()
 

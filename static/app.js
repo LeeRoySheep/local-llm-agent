@@ -19,15 +19,6 @@ const readmeOpenSettings = document.getElementById('readmeOpenSettings');
 const readmeStatus = document.getElementById('readmeStatus');
 const readmeContent = document.getElementById('readmeContent');
 const stopServerButton = document.getElementById('stopServer');
-const logoutButton = document.getElementById('logoutButton');
-const authView = document.getElementById('authView');
-const authPrompt = document.getElementById('authPrompt');
-const authForm = document.getElementById('authForm');
-const authPassword = document.getElementById('authPassword');
-const authConfirmRow = document.getElementById('authConfirmRow');
-const authConfirm = document.getElementById('authConfirm');
-const authSubmit = document.getElementById('authSubmit');
-const authStatus = document.getElementById('authStatus');
 const capabilityStatus = document.getElementById('capabilityStatus');
 const capabilityInputs = {
   files: document.getElementById('cap-files'),
@@ -62,8 +53,6 @@ let scanData = null;
 let modelEntries = [];
 let settingsInitialized = false;
 let readmeLoaded = false;
-let authenticated = false;
-let authMode = 'login';
 let capabilitiesLoaded = false;
 
 function escapeHtml(value) {
@@ -281,53 +270,6 @@ function addMarkdownPreviews(files) {
   chat.scrollTop = chat.scrollHeight;
 }
 
-function showAuth(mode, message) {
-  authMode = mode;
-  authenticated = false;
-  authView.classList.remove('hidden');
-  authConfirmRow.classList.toggle('hidden', mode !== 'setup');
-  authConfirm.required = mode === 'setup';
-  authPassword.autocomplete = mode === 'setup' ? 'new-password' : 'current-password';
-  authPrompt.textContent = mode === 'setup'
-    ? 'Create a local password for this agent. Use at least 8 characters.'
-    : 'Enter the local password to continue.';
-  authSubmit.textContent = mode === 'setup' ? 'Create password' : 'Unlock';
-  authStatus.textContent = message || '';
-  sendButton.disabled = true;
-  input.disabled = true;
-  authPassword.focus();
-}
-
-function hideAuth() {
-  authenticated = true;
-  authView.classList.add('hidden');
-  authPassword.value = '';
-  authConfirm.value = '';
-  authStatus.textContent = '';
-  sendButton.disabled = false;
-  input.disabled = false;
-  input.focus();
-}
-
-async function checkAuth() {
-  try {
-    const response = await fetch('/api/auth/status');
-    const data = await response.json();
-    if (!data.configured) {
-      showAuth('setup');
-      return;
-    }
-    if (!data.authenticated) {
-      showAuth('login');
-      return;
-    }
-    hideAuth();
-    loadHealth();
-  } catch (error) {
-    showAuth('login', 'Could not check authentication status.');
-  }
-}
-
 async function postJson(url, payload) {
   const response = await fetch(url, {
     method: 'POST',
@@ -335,7 +277,6 @@ async function postJson(url, payload) {
     body: JSON.stringify(payload || {})
   });
   const data = await response.json();
-  if (response.status === 401 && !url.startsWith('/api/auth/')) showAuth('login', data.error || 'Please log in again.');
   if (!response.ok) throw new Error(data.error || 'Request failed');
   return data;
 }
@@ -372,41 +313,8 @@ input.addEventListener('keydown', (event) => {
   }
 });
 
-authForm.addEventListener('submit', async (event) => {
-  event.preventDefault();
-  authSubmit.disabled = true;
-  authStatus.textContent = authMode === 'setup' ? 'Creating local password…' : 'Checking password…';
-  try {
-    const payload = authMode === 'setup'
-      ? {password: authPassword.value, confirm: authConfirm.value}
-      : {password: authPassword.value};
-    await postJson(authMode === 'setup' ? '/api/auth/setup' : '/api/auth/login', payload);
-    hideAuth();
-    await loadHealth();
-  } catch (error) {
-    authStatus.textContent = String(error.message || error);
-  } finally {
-    authSubmit.disabled = false;
-  }
-});
-
-logoutButton.addEventListener('click', async () => {
-  try {
-    await postJson('/api/auth/logout', {});
-  } catch (error) {
-    // The cookie is still removed client-side when the server responds; show login either way.
-  }
-  chat.innerHTML = '';
-  statusBox.textContent = 'Logged out.';
-  showAuth('login', 'Logged out.');
-});
-
 document.getElementById('reset').addEventListener('click', async () => {
-  const response = await fetch('/reset', {method: 'POST'});
-  if (response.status === 401) {
-    showAuth('login', 'Please log in again.');
-    return;
-  }
+  await fetch('/reset', {method: 'POST'});
   chat.innerHTML = '';
   statusBox.textContent = '';
 });
@@ -445,10 +353,6 @@ async function loadHealth() {
   try {
     const response = await fetch('/health');
     const data = await response.json();
-    if (response.status === 401) {
-      showAuth('login', data.error || 'Please log in again.');
-      return;
-    }
     updateActiveLine(data.active);
   } catch (error) {
     activeModel.textContent = 'health check failed';
@@ -461,10 +365,6 @@ async function loadReadme() {
   try {
     const response = await fetch('/api/readme');
     const data = await response.json();
-    if (response.status === 401) {
-      showAuth('login', data.error || 'Please log in again.');
-      return;
-    }
     if (!response.ok) throw new Error(data.error || 'README request failed');
     readmeContent.innerHTML = renderMarkdown(data.content || '');
     readmeLoaded = true;
@@ -614,10 +514,6 @@ async function loadCapabilities() {
   try {
     const response = await fetch('/api/agent/capabilities');
     const data = await response.json();
-    if (response.status === 401) {
-      showAuth('login', data.error || 'Please log in again.');
-      return;
-    }
     if (!response.ok) throw new Error(data.error || 'Could not load capabilities');
     applyCapabilities(data.capabilities);
     capabilitiesLoaded = true;
@@ -805,10 +701,6 @@ async function scanModels() {
   try {
     const response = await fetch('/api/models/scan');
     const data = await response.json();
-    if (response.status === 401) {
-      showAuth('login', data.error || 'Please log in again.');
-      return;
-    }
     if (!response.ok) throw new Error(data.error || 'Scan failed');
     scanData = data;
     renderProviders();
@@ -895,4 +787,4 @@ unloadModelButton.addEventListener('click', async () => {
   }
 });
 
-checkAuth();
+loadHealth();

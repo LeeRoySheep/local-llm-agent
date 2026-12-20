@@ -156,28 +156,6 @@ textarea {
 textarea:focus, input:focus, select:focus { border-color: #6299d5; outline: none; }
 #send { min-width: 82px; background: #2463a9; border-color: #3d83cf; }
 #status { color: #93a1b4; font-size: 13px; padding: 0 14px 8px; background: #181c23; }
-.auth-view {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 22px;
-  background: #111318;
-}
-.auth-view.hidden { display: none; }
-.auth-card {
-  width: min(420px, 100%);
-  border: 1px solid #3a4351;
-  border-radius: 15px;
-  background: #181c23;
-  padding: 22px;
-  box-shadow: 0 24px 80px rgba(0, 0, 0, .5);
-}
-.auth-card h1 { margin-bottom: 10px; }
-.auth-card p { color: #aeb8c7; font-size: 14px; line-height: 1.45; }
-.auth-card button { width: 100%; margin-top: 8px; }
 .modal {
   position: fixed;
   inset: 0;

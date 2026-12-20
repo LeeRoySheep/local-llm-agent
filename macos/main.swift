@@ -223,11 +223,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         browserButton.bezelStyle = .rounded
         toolbar.addSubview(browserButton)
 
-        let logoutButton = NSButton(title: "Log out & Quit", target: self, action: #selector(logoutAndQuit))
-        logoutButton.translatesAutoresizingMaskIntoConstraints = false
-        logoutButton.bezelStyle = .rounded
-        logoutButton.contentTintColor = .systemRed
-        toolbar.addSubview(logoutButton)
+        let stopButton = NSButton(title: "Stop & Quit", target: self, action: #selector(stopAndQuit))
+        stopButton.translatesAutoresizingMaskIntoConstraints = false
+        stopButton.bezelStyle = .rounded
+        stopButton.contentTintColor = .systemRed
+        toolbar.addSubview(stopButton)
 
         let configuration = WKWebViewConfiguration()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
@@ -245,9 +245,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             statusLabel.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor, constant: 12),
             statusLabel.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
 
-            logoutButton.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor, constant: -12),
-            logoutButton.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
-            browserButton.trailingAnchor.constraint(equalTo: logoutButton.leadingAnchor, constant: -8),
+            stopButton.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor, constant: -12),
+            stopButton.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
+            browserButton.trailingAnchor.constraint(equalTo: stopButton.leadingAnchor, constant: -8),
             browserButton.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
             reloadButton.trailingAnchor.constraint(equalTo: browserButton.leadingAnchor, constant: -8),
             reloadButton.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
@@ -271,8 +271,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         NSWorkspace.shared.open(URL(string: "http://127.0.0.1:8765/")!)
     }
 
-    @objc private func logoutAndQuit() {
-        statusLabel.stringValue = "Logging out and stopping backend…"
+    @objc private func stopAndQuit() {
+        statusLabel.stringValue = "Stopping backend…"
         backend.requestServerStop(using: webView) {
             NSApp.terminate(nil)
         }

@@ -7,10 +7,7 @@ Run with: python3 app.py
 Open:     http://127.0.0.1:8765
 """
 
-import base64
 import copy
-import hashlib
-import hmac
 import json
 import os
 import platform
@@ -28,7 +25,6 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
-from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -37,9 +33,6 @@ runtime_dir_raw = os.getenv("AGENT_STATE_DIR")
 RUNTIME_DIR = Path(os.path.expandvars(os.path.expanduser(runtime_dir_raw))).resolve() if runtime_dir_raw else BASE_DIR
 RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
 STATE_PATH = RUNTIME_DIR / ".agent_state.json"
-AUTH_PATH = RUNTIME_DIR / ".agent_auth.json"
-SESSION_TTL_SECONDS = 8 * 60 * 60
-MIN_PASSWORD_LENGTH = 8
 
 
 def load_dotenv(path):
@@ -1885,93 +1878,6 @@ def unload_active_model():
     raise RuntimeError(f"Unknown active provider: {provider}")
 
 
-auth_lock = threading.Lock()
-auth_sessions = {}
-PBKDF2_ITERATIONS = 200000
-
-
-def auth_is_configured():
-    return AUTH_PATH.is_file()
-
-
-def password_record(password):
-    salt = secrets.token_bytes(16)
-    digest = hashlib.pbkdf2_hmac("sha256", str(password).encode("utf-8"), salt, PBKDF2_ITERATIONS)
-    return {
-        "algorithm": "pbkdf2-sha256",
-        "iterations": PBKDF2_ITERATIONS,
-        "salt": base64.b64encode(salt).decode("ascii"),
-        "hash": base64.b64encode(digest).decode("ascii"),
-    }
-
-
-def create_local_password(password):
-    password = str(password or "")
-    if len(password) < MIN_PASSWORD_LENGTH:
-        raise ValueError(f"Password must be at least {MIN_PASSWORD_LENGTH} characters")
-    if auth_is_configured():
-        raise RuntimeError("A local password is already configured")
-    AUTH_PATH.write_text(json.dumps(password_record(password), indent=2), encoding="utf-8")
-    try:
-        AUTH_PATH.chmod(0o600)
-    except OSError:
-        pass
-
-
-def verify_local_password(password):
-    try:
-        record = json.loads(AUTH_PATH.read_text(encoding="utf-8"))
-        salt = base64.b64decode(record["salt"])
-        expected = base64.b64decode(record["hash"])
-        iterations = int(record.get("iterations") or PBKDF2_ITERATIONS)
-        actual = hashlib.pbkdf2_hmac("sha256", str(password).encode("utf-8"), salt, iterations)
-        return hmac.compare_digest(actual, expected)
-    except Exception:
-        return False
-
-
-def prune_auth_sessions():
-    now = time.time()
-    expired = [token for token, expires in auth_sessions.items() if expires <= now]
-    for token in expired:
-        auth_sessions.pop(token, None)
-
-
-def create_auth_session():
-    token = secrets.token_urlsafe(32)
-    with auth_lock:
-        prune_auth_sessions()
-        auth_sessions[token] = time.time() + SESSION_TTL_SECONDS
-    return token
-
-
-def valid_auth_session(token):
-    if not token:
-        return False
-    with auth_lock:
-        expires = auth_sessions.get(token)
-        if not expires:
-            return False
-        if expires <= time.time():
-            auth_sessions.pop(token, None)
-            return False
-        return True
-
-
-def destroy_auth_session(token):
-    with auth_lock:
-        if token:
-            auth_sessions.pop(token, None)
-
-
-def session_cookie_header(token, max_age=SESSION_TTL_SECONDS):
-    return f"agent_session={token}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Strict"
-
-
-def expired_session_cookie_header():
-    return "agent_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"
-
-
 class AgentHandler(BaseHTTPRequestHandler):
     server_version = "LocalLLMAgent/2.0"
 
@@ -1989,25 +1895,6 @@ class AgentHandler(BaseHTTPRequestHandler):
 
     def send_json(self, status, value, extra_headers=None):
         self.send_bytes(status, json.dumps(value, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", extra_headers)
-
-    def session_token(self):
-        raw_cookie = self.headers.get("Cookie") or ""
-        jar = cookies.SimpleCookie()
-        try:
-            jar.load(raw_cookie)
-        except cookies.CookieError:
-            return None
-        morsel = jar.get("agent_session")
-        return morsel.value if morsel else None
-
-    def is_authenticated(self):
-        return valid_auth_session(self.session_token())
-
-    def require_authentication(self):
-        if self.is_authenticated():
-            return True
-        self.send_json(401, {"error": "authentication required", "authenticated": False, "configured": auth_is_configured()})
-        return False
 
     def read_json_body(self):
         length = int(self.headers.get("Content-Length", "0"))
@@ -2038,11 +1925,7 @@ class AgentHandler(BaseHTTPRequestHandler):
             self.serve_static("app.js", "text/javascript; charset=utf-8")
         elif path == "/static/style.css":
             self.serve_static("style.css", "text/css; charset=utf-8")
-        elif path == "/api/auth/status":
-            self.send_json(200, {"configured": auth_is_configured(), "authenticated": self.is_authenticated()})
         elif path == "/health":
-            if not self.require_authentication():
-                return
             active = get_active_config()
             self.send_json(
                 200,
@@ -2056,19 +1939,13 @@ class AgentHandler(BaseHTTPRequestHandler):
                 },
             )
         elif path == "/api/agent/capabilities":
-            if not self.require_authentication():
-                return
             self.send_json(200, capability_payload())
         elif path == "/api/models/scan":
-            if not self.require_authentication():
-                return
             try:
                 self.send_json(200, scan_providers())
             except Exception as exc:
                 self.send_json(500, {"error": f"{type(exc).__name__}: {exc}"})
         elif path == "/api/readme":
-            if not self.require_authentication():
-                return
             try:
                 content = (BASE_DIR / "README.md").read_text(encoding="utf-8")
                 self.send_json(200, {"path": str(BASE_DIR / "README.md"), "content": content})
@@ -2079,41 +1956,6 @@ class AgentHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urllib.parse.urlparse(self.path).path
-        if path == "/api/auth/logout":
-            destroy_auth_session(self.session_token())
-            self.send_json(200, {"ok": True, "authenticated": False}, {"Set-Cookie": expired_session_cookie_header()})
-            return
-        if path in {"/api/auth/setup", "/api/auth/login"}:
-            if not self.require_json_content_type():
-                return
-            try:
-                data = self.read_json_body()
-                password = str(data.get("password") or "")
-                if path == "/api/auth/setup":
-                    if auth_is_configured():
-                        self.send_json(400, {"error": "Local password is already configured"})
-                        return
-                    confirm = str(data.get("confirm") or "")
-                    if password != confirm:
-                        self.send_json(400, {"error": "Passwords do not match"})
-                        return
-                    create_local_password(password)
-                    token = create_auth_session()
-                    self.send_json(200, {"ok": True, "configured": True, "authenticated": True}, {"Set-Cookie": session_cookie_header(token)})
-                else:
-                    if not auth_is_configured():
-                        self.send_json(400, {"error": "Create a local password first"})
-                        return
-                    if not verify_local_password(password):
-                        self.send_json(401, {"error": "Incorrect password", "authenticated": False})
-                        return
-                    token = create_auth_session()
-                    self.send_json(200, {"ok": True, "authenticated": True}, {"Set-Cookie": session_cookie_header(token)})
-            except Exception as exc:
-                self.send_json(500, {"error": f"{type(exc).__name__}: {exc}"})
-            return
-        if not self.require_authentication():
-            return
         if path == "/reset":
             reset_conversation()
             self.send_json(200, {"ok": True})

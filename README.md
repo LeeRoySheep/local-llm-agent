@@ -16,22 +16,23 @@ See [LICENSE](LICENSE). The GPL was chosen because it keeps the application and 
 
 This application was created for **local edge-case and security testing** and can be expanded to maximum local control. When shell and system capabilities are enabled, the model can run commands and signal processes with the operating-system permissions of the user running the app.
 
-The app now has a local password login because it controls powerful tools. It still intentionally has:
+The app intentionally has:
 
+- no login or account system
 - no per-action confirmation flow
 - no filesystem path sandbox
 - no command sandbox
 - no network allowlist
 
-The maximum-capability mode is dangerous if pointed at important files, production systems, or untrusted prompts. Keep the server bound to `127.0.0.1`, use a strong local password, and use the capability presets to reduce power when maximum control is not needed.
+The maximum-capability mode is dangerous if pointed at important files, production systems, or untrusted prompts. Keep the server bound to `127.0.0.1` and use the capability presets to reduce power when maximum control is not needed.
 
 ## Features
 
 - Native macOS window app using Swift, AppKit, and WebKit
 - Embedded local Python backend; no external runtime dependency beyond Python 3
-- Local password setup, login, and logout
-- Native **Log out & Quit** control that stops the backend
-- Web UI **Log out** button and separate **Stop server** button
+- No password, login, account, or session requirement
+- Native **Stop & Quit** control that stops the backend
+- Web UI **Stop server** button
 - Local web chat at `http://127.0.0.1:8765`
 - Markdown rendering in assistant messages and `.md` file previews
 - LM Studio model scanning through the REST API
@@ -88,7 +89,7 @@ Edit `.env` and replace `paste-your-token-here` with your LM Studio API token. T
 python3 app.py
 ```
 
-Open [http://127.0.0.1:8765](http://127.0.0.1:8765). On first run, create the local password. Then open **Settings / models**, press **Update model list**, choose a tool-ready model, and press **Load / apply**.
+Open [http://127.0.0.1:8765](http://127.0.0.1:8765). Then open **Settings / models**, press **Update model list**, choose a tool-ready model, and press **Load / apply**.
 
 ## Run as a native macOS app
 
@@ -108,9 +109,9 @@ The app starts the bundled Python backend as a child process, waits for it, and 
 
 - **Reload**
 - **Open in Browser**
-- **Log out & Quit**
+- **Stop & Quit**
 
-**Log out & Quit** requests server shutdown and exits the app. When the app owns the backend process, closing the window also terminates that backend child process.
+**Stop & Quit** requests server shutdown and exits the app. When the app owns the backend process, closing the window also terminates that backend child process.
 
 To build a distributable disk image:
 
@@ -152,7 +153,7 @@ When updating an already installed copy, add `--replace`:
 ./scripts/install_mac_app.sh --system --replace
 ```
 
-The app bundle does **not** contain your private `.env`, API token, password hash, or runtime state. On first launch it creates its runtime directory:
+The app bundle does **not** contain your private `.env`, API token, or runtime state. On first launch it creates its runtime directory:
 
 ```text
 ~/Library/Application Support/LocalLLMAgent/
@@ -163,7 +164,6 @@ Important files there include:
 ```text
 .env                 non-bundled local configuration
 .agent_state.json    selected provider/model/settings/capabilities
-.agent_auth.json     salted PBKDF2 local password hash
 ```
 
 The backend log is written to:
@@ -192,21 +192,16 @@ MAX_TOKENS=2048
 TEMPERATURE=0.2
 ```
 
-Packaged launches also set `AGENT_STATE_DIR` so state and authentication data stay in the user's Application Support directory instead of inside the app bundle.
+Packaged launches also set `AGENT_STATE_DIR` so runtime state stays in the user's Application Support directory instead of inside the app bundle.
 
-## Authentication and shutdown
+## Shutdown controls
 
-The first time the server runs, it asks you to create a local password. The password is stored only as a salted PBKDF2-SHA256 hash in `.agent_auth.json`; the plain password is not stored.
-
-After login, the browser receives an `HttpOnly`, `SameSite=Strict` session cookie. Sessions are held in memory and disappear when the server stops.
-
-Buttons have distinct effects:
+There is no login or session layer. Shutdown controls have these effects:
 
 | Control | Effect |
 |---|---|
-| Web UI **Log out** | Ends the browser session but leaves the server running |
-| Web UI **Stop server** | Stops the backend; all sessions disappear |
-| Native app **Log out & Quit** | Requests backend shutdown and closes the app |
+| Web UI **Stop server** | Stops the backend server |
+| Native app **Stop & Quit** | Requests backend shutdown and closes the app |
 | Native window close | Stops the bundled backend child process when the app started it |
 
 ## Using the interface
@@ -216,7 +211,6 @@ Buttons have distinct effects:
 | Chat header | **README** | Opens the rendered in-app guide |
 | Chat header | **Settings / models** | Opens capabilities, provider scanning, model selection, and load settings |
 | Chat header | **Reset chat** | Clears the current conversation |
-| Chat header | **Log out** | Ends the current browser session |
 | Chat header | **Stop server** | Stops the local agent server |
 | Settings dialog | **← Back to chat** | Returns to the chat |
 | Settings dialog | **Open README** | Switches from settings to the guide |
@@ -285,7 +279,7 @@ swiftc -O -o /tmp/local-llm-agent-test macos/main.swift
 Project layout:
 
 ```text
-app.py                 stdlib-only local server, auth, agent loop, and tools
+app.py                 stdlib-only local server, agent loop, and tools
 static/                browser interface used by the native app
 macos/main.swift       native AppKit/WebKit window and backend lifecycle
 scripts/               macOS app, DMG, icon, and install scripts

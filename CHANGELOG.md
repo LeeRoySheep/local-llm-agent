@@ -2,6 +2,18 @@
 
 All notable project changes are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses simple semantic versioning.
 
+## [0.4.0] - 2026-12-20
+
+### Removed
+
+- Local password setup, login, sessions, and authentication-protected endpoints
+- Web UI logout control, because there is no longer a session to end
+
+### Changed
+
+- The native app control formerly labeled **Log out & Quit** is now **Stop & Quit**
+- Runtime state remains outside the packaged app bundle, but no password hash is created or required
+
 ## [0.3.0] - 2026-12-20
 
 ### Added
