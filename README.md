@@ -1,10 +1,10 @@
 # Local LLM Agent
 
-**A free, open-source, local-first macOS chat agent for tool-ready local models.**
+**A free, open-source, local-first macOS agent app for tool-ready local models.**
 
-Local LLM Agent connects a browser-based chat interface to models running in LM Studio or Ollama. It can scan local model providers, switch models, adjust load settings, render Markdown, import compatible Hugging Face GGUF files into LM Studio, and give the model file/folder/web tools.
+Local LLM Agent connects a native macOS window and browser-based chat interface to models running in LM Studio or Ollama. It can scan local model providers, switch models, adjust load settings, render Markdown, import compatible Hugging Face GGUF files into LM Studio, and give the model powerful local tools.
 
-The project contains **no advertisements, analytics, tracking, account system, paid unlocks, or remote service dependency**.
+The project contains **no advertisements, analytics, tracking, paid unlocks, or remote service dependency**.
 
 ## License
 
@@ -14,26 +14,24 @@ See [LICENSE](LICENSE). The GPL was chosen because it keeps the application and 
 
 ## Important safety note
 
-This application was created for **local edge-case and security testing**. It intentionally has:
+This application was created for **local edge-case and security testing** and can be expanded to maximum local control. When shell and system capabilities are enabled, the model can run commands and signal processes with the operating-system permissions of the user running the app.
 
-- no shell tool
-- no app login
+The app now has a local password login because it controls powerful tools. It still intentionally has:
+
 - no per-action confirmation flow
-- no path sandbox
+- no filesystem path sandbox
+- no command sandbox
+- no network allowlist
 
-The model can use only these tools:
-
-- `list_folder`
-- `read_file`
-- `write_file`
-- `create_folder`
-- `fetch_url`
-- `crawl_website`
-
-File operations run with the operating-system permissions of the user running the app. Keep the server bound to `127.0.0.1` and use it only with local models and folders you intend to test.
+The maximum-capability mode is dangerous if pointed at important files, production systems, or untrusted prompts. Keep the server bound to `127.0.0.1`, use a strong local password, and use the capability presets to reduce power when maximum control is not needed.
 
 ## Features
 
+- Native macOS window app using Swift, AppKit, and WebKit
+- Embedded local Python backend; no external runtime dependency beyond Python 3
+- Local password setup, login, and logout
+- Native **Log out & Quit** control that stops the backend
+- Web UI **Log out** button and separate **Stop server** button
 - Local web chat at `http://127.0.0.1:8765`
 - Markdown rendering in assistant messages and `.md` file previews
 - LM Studio model scanning through the REST API
@@ -43,10 +41,27 @@ File operations run with the operating-system permissions of the user running th
 - Only models advertising tool/function-calling support are selectable
 - Model loading and switching from the web interface
 - Advisory resource warnings for memory pressure and oversized settings
-- macOS `.app` launcher build script
-- Install script for `/Applications` or `~/Applications`
-- Stop-server button in the web interface
-- Python standard-library-only runtime
+- Per-conversation agent capability controls and presets
+- Python standard-library-only backend runtime
+
+## Agent tools
+
+Tools are grouped so they can be enabled or disabled in **Settings / models → Agent capabilities**. Changes apply immediately to the current conversation and are used for subsequent messages.
+
+| Group | Tools |
+|---|---|
+| Files and folders | `list_folder`, `read_file`, `write_file`, `edit_file`, `copy_path`, `move_path`, `create_folder`, `find_files`, `search_files` |
+| Web | `fetch_url`, `download_file`, `crawl_website`, `web_search`, `open_in_browser` |
+| Shell commands | `run_shell_command`, `start_background_command`, `check_background_command` |
+| System and processes | `list_processes`, `stop_process`, `get_system_status` |
+
+Capability presets:
+
+- **Files + web** — original low-power file/folder and web-crawling mode
+- **Coding** — files, web, and shell commands; no process-control tools
+- **Maximum local control** — all file, web, shell, system, and process tools
+
+`run_shell_command` executes through the local shell and returns stdout, stderr, exit code, and timeout status. `stop_process` can send `TERM`, `KILL`, `INT`, or `HUP` to a selected PID. Treat both as equivalent to giving the model direct access to your user account.
 
 ## Requirements
 
@@ -54,6 +69,7 @@ File operations run with the operating-system permissions of the user running th
 - Python 3.10 or newer
 - LM Studio with its local server enabled
 - An LM Studio API token
+- Xcode or Xcode Command Line Tools for building the native macOS app (`swiftc`)
 - Optional: Ollama
 - Optional: GGUF files in the Hugging Face cache
 
@@ -72,11 +88,11 @@ Edit `.env` and replace `paste-your-token-here` with your LM Studio API token. T
 python3 app.py
 ```
 
-Open [http://127.0.0.1:8765](http://127.0.0.1:8765). On first run, open **Settings / models**, press **Update model list**, choose a tool-ready model, and press **Load / apply**.
+Open [http://127.0.0.1:8765](http://127.0.0.1:8765). On first run, create the local password. Then open **Settings / models**, press **Update model list**, choose a tool-ready model, and press **Load / apply**.
 
-## Run as a macOS app
+## Run as a native macOS app
 
-Build the launcher bundle:
+Build the native app bundle:
 
 ```bash
 ./scripts/build_mac_app.sh
@@ -87,6 +103,14 @@ Then open:
 ```text
 dist/Local LLM Agent.app
 ```
+
+The app starts the bundled Python backend as a child process, waits for it, and displays the local web interface inside a native WebKit window. Its top bar includes:
+
+- **Reload**
+- **Open in Browser**
+- **Log out & Quit**
+
+**Log out & Quit** requests server shutdown and exits the app. When the app owns the backend process, closing the window also terminates that backend child process.
 
 To build a distributable disk image:
 
@@ -99,8 +123,6 @@ This creates:
 ```text
 dist/LocalLLMAgent-<version>.dmg
 ```
-
-The app launcher opens a Terminal window running the local server and then opens the chat in your default browser. Keep the Terminal window open while using the agent. Press `Ctrl+C` in that window or close the window to stop the server.
 
 The app is unsigned and unnotarized, which is normal for a locally built open-source project. Locally built copies normally open directly; downloaded unsigned copies may require right-click → **Open** depending on the recipient's Gatekeeper settings.
 
@@ -130,13 +152,25 @@ When updating an already installed copy, add `--replace`:
 ./scripts/install_mac_app.sh --system --replace
 ```
 
-The app bundle does **not** contain your private `.env` or API token. On first launch it creates:
+The app bundle does **not** contain your private `.env`, API token, password hash, or runtime state. On first launch it creates its runtime directory:
 
 ```text
-~/Library/Application Support/LocalLLMAgent/.env
+~/Library/Application Support/LocalLLMAgent/
 ```
 
-Edit that file and paste your LM Studio token there, or set `AGENT_ENV_FILE` to another environment file.
+Important files there include:
+
+```text
+.env                 non-bundled local configuration
+.agent_state.json    selected provider/model/settings/capabilities
+.agent_auth.json     salted PBKDF2 local password hash
+```
+
+The backend log is written to:
+
+```text
+~/Library/Logs/LocalLLMAgent.log
+```
 
 ## Configuration
 
@@ -158,15 +192,31 @@ MAX_TOKENS=2048
 TEMPERATURE=0.2
 ```
 
-Runtime provider/model selections are stored in `.agent_state.json`.
+Packaged launches also set `AGENT_STATE_DIR` so state and authentication data stay in the user's Application Support directory instead of inside the app bundle.
+
+## Authentication and shutdown
+
+The first time the server runs, it asks you to create a local password. The password is stored only as a salted PBKDF2-SHA256 hash in `.agent_auth.json`; the plain password is not stored.
+
+After login, the browser receives an `HttpOnly`, `SameSite=Strict` session cookie. Sessions are held in memory and disappear when the server stops.
+
+Buttons have distinct effects:
+
+| Control | Effect |
+|---|---|
+| Web UI **Log out** | Ends the browser session but leaves the server running |
+| Web UI **Stop server** | Stops the backend; all sessions disappear |
+| Native app **Log out & Quit** | Requests backend shutdown and closes the app |
+| Native window close | Stops the bundled backend child process when the app started it |
 
 ## Using the interface
 
 | Location | Link or button | Result |
 |---|---|---|
 | Chat header | **README** | Opens the rendered in-app guide |
-| Chat header | **Settings / models** | Opens provider scanning, model selection, and load settings |
+| Chat header | **Settings / models** | Opens capabilities, provider scanning, model selection, and load settings |
 | Chat header | **Reset chat** | Clears the current conversation |
+| Chat header | **Log out** | Ends the current browser session |
 | Chat header | **Stop server** | Stops the local agent server |
 | Settings dialog | **← Back to chat** | Returns to the chat |
 | Settings dialog | **Open README** | Switches from settings to the guide |
@@ -221,14 +271,24 @@ Check syntax:
 ```bash
 python3 -m py_compile app.py
 node --check static/app.js
+bash -n scripts/build_mac_app.sh
+bash -n scripts/build_dmg.sh
+bash -n scripts/install_mac_app.sh
+```
+
+Build-test the native Swift executable without making a full bundle:
+
+```bash
+swiftc -O -o /tmp/local-llm-agent-test macos/main.swift
 ```
 
 Project layout:
 
 ```text
-app.py                 stdlib-only local server and agent loop
-static/                browser interface
-scripts/               macOS app build script
+app.py                 stdlib-only local server, auth, agent loop, and tools
+static/                browser interface used by the native app
+macos/main.swift       native AppKit/WebKit window and backend lifecycle
+scripts/               macOS app, DMG, icon, and install scripts
 tests/                 stdlib unittest suite
 .env.example           non-secret configuration template
 VERSION                project version used by macOS build scripts

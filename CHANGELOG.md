@@ -2,6 +2,28 @@
 
 All notable project changes are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses simple semantic versioning.
 
+## [0.3.0] - 2026-12-20
+
+### Added
+
+- Native Swift/AppKit/WebKit macOS window app
+- Native backend lifecycle management and **Log out & Quit** control
+- First-run local password setup using salted PBKDF2-SHA256 hashes
+- In-memory authenticated sessions with `HttpOnly`, `SameSite=Strict` cookies
+- Web UI login and logout controls
+- Per-conversation capability controls and presets
+- File editing, copying, moving, glob file finding, and regex file searching tools
+- Web search, file downloading, and browser-opening tools
+- Foreground and background shell command execution tools
+- Process listing, process signaling, and system-status tools
+- Runtime state storage outside packaged app bundles
+
+### Changed
+
+- Sensitive API endpoints now require authentication
+- Packaged runtime state and password hashes are stored under Application Support
+- The macOS executable is now a compiled native binary rather than a Terminal-only launcher
+
 ## [0.2.0] - 2026-12-19
 
 ### Added

@@ -24,8 +24,14 @@ jobs:
       - name: Check JavaScript syntax
         run: node --check static/app.js
 
-      - name: Check installer syntax
-        run: bash -n scripts/install_mac_app.sh
+      - name: Check shell script syntax
+        run: |
+          bash -n scripts/build_mac_app.sh
+          bash -n scripts/build_dmg.sh
+          bash -n scripts/install_mac_app.sh
+
+      - name: Compile native macOS wrapper
+        run: swiftc -O -o /tmp/local-llm-agent-test macos/main.swift
 
       - name: Build macOS app and disk image
         run: ./scripts/build_dmg.sh
@@ -37,3 +43,5 @@ jobs:
           test -f "dist/Local LLM Agent.app/Contents/Info.plist"
           test -f "dist/LocalLLMAgent-$(tr -d '[:space:]' < VERSION).dmg"
           test ! -e "dist/Local LLM Agent.app/Contents/Resources/app/.env"
+          test ! -e "dist/Local LLM Agent.app/Contents/Resources/app/.agent_state.json"
+          test ! -e "dist/Local LLM Agent.app/Contents/Resources/app/.agent_auth.json"

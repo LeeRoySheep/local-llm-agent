@@ -1,5 +1,6 @@
 .env
 .agent_state.json
+.agent_auth.json
 __pycache__/
 *.pyc
 .DS_Store

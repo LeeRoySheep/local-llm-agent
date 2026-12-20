@@ -1,30 +1,45 @@
 #!/usr/bin/env python3
 # Copyright (C) 2026 Local LLM Agent contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Minimal local LLM agent with file/folder and web tools.
+"""Local LLM agent with configurable file, web, shell, and system tools.
 
 Run with: python3 app.py
 Open:     http://127.0.0.1:8765
 """
 
+import base64
 import copy
+import hashlib
+import hmac
 import json
 import os
+import platform
 import re
+import secrets
 import shutil
+import signal
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
+from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
-STATE_PATH = BASE_DIR / ".agent_state.json"
+runtime_dir_raw = os.getenv("AGENT_STATE_DIR")
+RUNTIME_DIR = Path(os.path.expandvars(os.path.expanduser(runtime_dir_raw))).resolve() if runtime_dir_raw else BASE_DIR
+RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
+STATE_PATH = RUNTIME_DIR / ".agent_state.json"
+AUTH_PATH = RUNTIME_DIR / ".agent_auth.json"
+SESSION_TTL_SECONDS = 8 * 60 * 60
+MIN_PASSWORD_LENGTH = 8
 
 
 def load_dotenv(path):
@@ -63,11 +78,13 @@ LM_TIMEOUT = int(os.getenv("LM_TIMEOUT", "300"))
 SYSTEM_PROMPT = os.getenv(
     "SYSTEM_PROMPT",
     "You are a local coding and testing agent running through a local LLM. "
-    "You help the user inspect and modify files and folders and fetch or crawl web content. "
+    "You help the user inspect and modify files and folders, edit and test code, research web content, "
+    "run local commands, and inspect local processes using the enabled capabilities. "
     "Use the available tools whenever information or changes are needed instead of guessing. "
     "For coding tasks, inspect relevant files before editing them, make the requested change, "
-    "then verify by reading back what changed when practical. Never claim a tool action happened "
-    "unless the tool result confirms it. Keep final answers concise and mention important paths or URLs. "
+    "then verify by reading back or testing what changed when practical. Prefer precise non-destructive "
+    "inspection before broad changes. Never claim a tool action happened unless the tool result confirms it. "
+    "Keep final answers concise and mention important paths or URLs. "
     "Use Markdown formatting when it makes answers easier to read.",
 )
 
@@ -90,6 +107,7 @@ def default_active_config():
         "provider": "lmstudio",
         "model": os.getenv("LM_MODEL", ""),
         "settings": copy.deepcopy(DEFAULT_SETTINGS),
+        "agent_capabilities": {"files": True, "web": True, "shell": True, "system": True},
     }
 
 
@@ -105,6 +123,10 @@ def load_active_config():
                     config["model"] = saved["model"]
                 if isinstance(saved.get("settings"), dict):
                     config["settings"].update(saved["settings"])
+                if isinstance(saved.get("agent_capabilities"), dict):
+                    for group, enabled in saved["agent_capabilities"].items():
+                        if group in config["agent_capabilities"]:
+                            config["agent_capabilities"][group] = bool(enabled)
         except Exception:
             pass
     return config
@@ -122,12 +144,25 @@ def get_active_config():
 def set_active_config(provider, model, settings):
     global active_config
     with active_lock:
+        previous_capabilities = active_config.get("agent_capabilities") or {}
         active_config = {
             "provider": provider,
             "model": model,
             "settings": copy.deepcopy(settings),
+            "agent_capabilities": copy.deepcopy(previous_capabilities),
         }
         STATE_PATH.write_text(json.dumps(active_config, indent=2), encoding="utf-8")
+
+
+def set_agent_capabilities(capabilities):
+    global active_config
+    with active_lock:
+        current = active_config.setdefault("agent_capabilities", {})
+        for group in TOOL_GROUPS:
+            if group in capabilities:
+                current[group] = bool(capabilities[group])
+        STATE_PATH.write_text(json.dumps(active_config, indent=2), encoding="utf-8")
+        return copy.deepcopy(active_config)
         return copy.deepcopy(active_config)
 
 
@@ -660,6 +695,287 @@ def create_folder(path):
     return json_result(path=str(folder), created=True)
 
 
+def edit_file(path, old_text, new_text, replace_all=False):
+    file_path = expand_path(path)
+    original = file_path.read_text(encoding="utf-8", errors="replace")
+    old_text = str(old_text)
+    if old_text == "":
+        raise ValueError("old_text must not be empty")
+    occurrences = original.count(old_text)
+    if occurrences == 0:
+        raise ValueError("old_text was not found in the file")
+    if occurrences > 1 and not replace_all:
+        raise ValueError(f"old_text occurs {occurrences} times; use replace_all or provide more context")
+    replaced = original.replace(old_text, str(new_text), -1 if replace_all else 1)
+    file_path.write_text(replaced, encoding="utf-8")
+    return json_result(path=str(file_path), replacements=occurrences if replace_all else 1, changed=original != replaced)
+
+
+def copy_path(source, destination, overwrite=False):
+    source_path = expand_path(source)
+    destination_path = expand_path(destination)
+    if not source_path.exists():
+        raise ValueError("source does not exist")
+    if destination_path.exists() and not overwrite:
+        raise ValueError("destination already exists; set overwrite to true")
+    destination_path.parent.mkdir(parents=True, exist_ok=True)
+    if source_path.is_dir():
+        shutil.copytree(source_path, destination_path, dirs_exist_ok=bool(overwrite))
+    else:
+        shutil.copy2(source_path, destination_path)
+    return json_result(source=str(source_path), destination=str(destination_path), copied=True)
+
+
+def move_path(source, destination, overwrite=False):
+    source_path = expand_path(source)
+    destination_path = expand_path(destination)
+    if not source_path.exists():
+        raise ValueError("source does not exist")
+    if destination_path.exists() and not overwrite:
+        raise ValueError("destination already exists; set overwrite to true")
+    destination_path.parent.mkdir(parents=True, exist_ok=True)
+    moved = shutil.move(str(source_path), str(destination_path))
+    return json_result(source=str(source_path), destination=str(Path(moved).resolve()), moved=True)
+
+
+def find_files(root=".", pattern="*", max_results=500):
+    folder = expand_path(root)
+    max_results = positive_int(max_results, "max_results")
+    matches = []
+    truncated = False
+    for path in sorted(folder.rglob(str(pattern))):
+        matches.append({"path": str(path.resolve()), "type": "folder" if path.is_dir() else "file"})
+        if len(matches) >= max_results:
+            truncated = True
+            break
+    return json_result(root=str(folder), pattern=str(pattern), matches=matches, count=len(matches), truncated=truncated)
+
+
+def search_files(root=".", pattern="", glob_pattern="*", max_results=200, context_lines=0, case_insensitive=False):
+    folder = expand_path(root)
+    max_results = positive_int(max_results, "max_results")
+    context_lines = int(context_lines or 0)
+    flags = re.IGNORECASE if case_insensitive else 0
+    regex = re.compile(str(pattern), flags)
+    matches = []
+    errors = []
+    scanned_files = 0
+    for path in sorted(folder.rglob(str(glob_pattern))):
+        if not path.is_file():
+            continue
+        scanned_files += 1
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except Exception as exc:
+            if len(errors) < 50:
+                errors.append({"path": str(path.resolve()), "error": str(exc)})
+            continue
+        for index, line in enumerate(lines):
+            if not regex.search(line):
+                continue
+            start = max(0, index - context_lines)
+            end = min(len(lines), index + context_lines + 1)
+            matches.append(
+                {
+                    "path": str(path.resolve()),
+                    "line": index + 1,
+                    "text": line,
+                    "context": [{"line": n + 1, "text": lines[n]} for n in range(start, end)] if context_lines else [],
+                }
+            )
+            if len(matches) >= max_results:
+                return json_result(root=str(folder), matches=matches, count=len(matches), truncated=True, scanned_files=scanned_files, errors=errors)
+    return json_result(root=str(folder), matches=matches, count=len(matches), truncated=False, scanned_files=scanned_files, errors=errors)
+
+
+def run_shell_command(command, cwd=None, timeout_seconds=120, max_chars=30000):
+    timeout_seconds = positive_int(timeout_seconds, "timeout_seconds")
+    max_chars = positive_int(max_chars, "max_chars")
+    workdir = expand_path(cwd or BASE_DIR)
+    started = time.time()
+    try:
+        completed = subprocess.run(
+            str(command),
+            cwd=str(workdir),
+            shell=True,
+            executable="/bin/bash" if Path("/bin/bash").exists() else None,
+            capture_output=True,
+            text=True,
+            timeout=timeout_seconds,
+            env=os.environ.copy(),
+        )
+        stdout = completed.stdout[-max_chars:]
+        stderr = completed.stderr[-max_chars:]
+        return json_result(
+            command=str(command),
+            cwd=str(workdir),
+            exit_code=completed.returncode,
+            stdout=stdout,
+            stderr=stderr,
+            stdout_truncated=len(completed.stdout) > max_chars,
+            stderr_truncated=len(completed.stderr) > max_chars,
+            timed_out=False,
+            seconds=round(time.time() - started, 3),
+        )
+    except subprocess.TimeoutExpired as exc:
+        stdout = (exc.stdout or "")
+        stderr = (exc.stderr or "")
+        if isinstance(stdout, bytes):
+            stdout = stdout.decode("utf-8", errors="replace")
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode("utf-8", errors="replace")
+        return json_result(
+            command=str(command),
+            cwd=str(workdir),
+            exit_code=None,
+            stdout=stdout[-max_chars:],
+            stderr=stderr[-max_chars:],
+            timed_out=True,
+            timeout_seconds=timeout_seconds,
+            seconds=round(time.time() - started, 3),
+        )
+
+
+background_jobs = {}
+background_jobs_lock = threading.Lock()
+
+
+def start_background_command(command, cwd=None, output_path=None):
+    workdir = expand_path(cwd or BASE_DIR)
+    job_id = secrets.token_hex(6)
+    if output_path:
+        log_path = expand_path(output_path)
+    else:
+        log_path = Path(tempfile.gettempdir()) / f"local-llm-agent-{job_id}.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    output_handle = open(log_path, "ab", buffering=0)
+    process = subprocess.Popen(
+        str(command),
+        cwd=str(workdir),
+        shell=True,
+        executable="/bin/bash" if Path("/bin/bash").exists() else None,
+        stdout=output_handle,
+        stderr=subprocess.STDOUT,
+        env=os.environ.copy(),
+        start_new_session=True,
+    )
+    with background_jobs_lock:
+        background_jobs[job_id] = {
+            "process": process,
+            "output_handle": output_handle,
+            "output_path": log_path,
+            "command": str(command),
+            "cwd": workdir,
+            "started_at": time.time(),
+            "output_closed": False,
+        }
+    return json_result(job_id=job_id, pid=process.pid, command=str(command), cwd=str(workdir), output_path=str(log_path), started=True)
+
+
+def check_background_command(job_id, max_chars=12000):
+    max_chars = positive_int(max_chars, "max_chars")
+    with background_jobs_lock:
+        job = background_jobs.get(str(job_id))
+    if not job:
+        raise ValueError("unknown job_id")
+    process = job["process"]
+    exit_code = process.poll()
+    running = exit_code is None
+    if not running and not job.get("output_closed"):
+        try:
+            job["output_handle"].close()
+        except Exception:
+            pass
+        job["output_closed"] = True
+    output_path = job["output_path"]
+    output = ""
+    truncated = False
+    try:
+        raw = output_path.read_bytes()
+        truncated = len(raw) > max_chars
+        output = raw[-max_chars:].decode("utf-8", errors="replace")
+    except OSError as exc:
+        output = f"could not read output: {exc}"
+    return json_result(
+        job_id=str(job_id),
+        pid=process.pid,
+        command=job["command"],
+        cwd=str(job["cwd"]),
+        running=running,
+        exit_code=exit_code,
+        output_path=str(output_path),
+        output=output,
+        output_truncated=truncated,
+        seconds=round(time.time() - job["started_at"], 3),
+    )
+
+
+def list_processes(filter_text="", limit=100):
+    limit = positive_int(limit, "limit")
+    completed = subprocess.run(
+        ["ps", "-axo", "pid=,stat=,pcpu=,pmem=,comm=,args="],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    filter_text = str(filter_text).lower()
+    processes = []
+    for line in completed.stdout.splitlines():
+        if filter_text and filter_text not in line.lower():
+            continue
+        match = re.match(r"\s*(\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(.*)", line)
+        if not match:
+            continue
+        pid, stat, cpu, mem, command, args = match.groups()
+        processes.append(
+            {
+                "pid": int(pid),
+                "state": stat,
+                "cpu_percent": cpu,
+                "memory_percent": mem,
+                "command": command,
+                "args": args,
+            }
+        )
+        if len(processes) >= limit:
+            break
+    return json_result(processes=processes, count=len(processes), filter=filter_text)
+
+
+def stop_process(pid, signal_name="TERM"):
+    pid = positive_int(pid, "pid")
+    signals = {
+        "TERM": signal.SIGTERM,
+        "KILL": signal.SIGKILL,
+        "INT": signal.SIGINT,
+        "HUP": signal.SIGHUP,
+    }
+    signal_name = str(signal_name).upper()
+    if signal_name not in signals:
+        raise ValueError("signal_name must be one of TERM, KILL, INT, or HUP")
+    os.kill(pid, signals[signal_name])
+    return json_result(pid=pid, signal=signal_name, sent=True)
+
+
+def get_system_status():
+    disk = shutil.disk_usage(BASE_DIR)
+    loaded = []
+    try:
+        loaded = lmstudio_models().get("data", [])
+    except Exception:
+        pass
+    return json_result(
+        platform=platform.platform(),
+        machine=platform.machine(),
+        python_version=platform.python_version(),
+        cpu_count=os.cpu_count(),
+        cwd=str(BASE_DIR),
+        memory=system_memory_info(),
+        disk={"total_bytes": disk.total, "used_bytes": disk.used, "free_bytes": disk.free},
+        lmstudio_loaded_models=loaded,
+    )
+
+
 def decode_body(raw, content_type):
     charset = "utf-8"
     match = re.search(r"charset=([^;]+)", content_type or "", re.I)
@@ -705,6 +1021,29 @@ def fetch_url(url, max_chars=20000, max_bytes=1000000):
     )
 
 
+def download_file(url, path, max_bytes=50000000):
+    max_bytes = positive_int(max_bytes, "max_bytes")
+    request = urllib.request.Request(str(url), headers={"User-Agent": "lmstudio-local-agent/1.0"})
+    target = expand_path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT) as response:
+        raw = response.read(max_bytes + 1)
+        status = getattr(response, "status", None)
+        final_url = response.geturl()
+        content_type = response.headers.get("content-type", "")
+    truncated = len(raw) > max_bytes
+    target.write_bytes(raw[:max_bytes])
+    return json_result(
+        url=str(url),
+        final_url=final_url,
+        path=str(target),
+        status=status,
+        content_type=content_type,
+        bytes_written=min(len(raw), max_bytes),
+        truncated=truncated,
+    )
+
+
 def crawl_website(start_url, max_pages=5, max_chars_per_page=12000, same_site_only=True):
     max_pages = positive_int(max_pages, "max_pages")
     start_url = str(start_url)
@@ -746,107 +1085,353 @@ def crawl_website(start_url, max_pages=5, max_chars_per_page=12000, same_site_on
     )
 
 
+def web_search(query, max_results=8):
+    max_results = positive_int(max_results, "max_results")
+    url = "https://www.bing.com/search?" + urllib.parse.urlencode({"q": str(query), "format": "rss", "count": max_results})
+    request = urllib.request.Request(url, headers={"User-Agent": "lmstudio-local-agent/1.0"})
+    with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT) as response:
+        raw = response.read(500000)
+    root = ET.fromstring(raw)
+    results = []
+    for item in root.findall(".//item")[:max_results]:
+        results.append(
+            {
+                "title": item.findtext("title") or "",
+                "url": item.findtext("link") or "",
+                "description": item.findtext("description") or "",
+            }
+        )
+    return json_result(query=str(query), results=results, count=len(results))
+
+
+def open_in_browser(url):
+    url = str(url)
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in {"http", "https", "file"}:
+        raise ValueError("url must use http, https, or file")
+    if platform.system() == "Darwin":
+        subprocess.Popen(["open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    elif platform.system() == "Windows":
+        os.startfile(url)  # type: ignore[attr-defined]
+    else:
+        subprocess.Popen(["xdg-open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return json_result(url=url, opened=True)
+
+
+def tool_schema(name, description, properties, required):
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": description,
+            "parameters": {"type": "object", "properties": properties, "required": required},
+        },
+    }
+
+
 TOOLS = [
-    {
-        "type": "function",
-        "function": {
-            "name": "list_folder",
-            "description": "List files and subfolders in a folder.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "path": {"type": "string", "description": "Folder path."},
-                    "limit": {"type": "integer", "description": "Maximum entries to return.", "default": 200},
-                },
-                "required": ["path"],
-            },
+    tool_schema(
+        "list_folder",
+        "List files and subfolders in a folder.",
+        {
+            "path": {"type": "string", "description": "Folder path."},
+            "limit": {"type": "integer", "description": "Maximum entries to return.", "default": 200},
         },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "read_file",
-            "description": "Read a UTF-8 text file.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "path": {"type": "string", "description": "File path."},
-                    "max_chars": {"type": "integer", "description": "Maximum characters to return.", "default": 20000},
-                },
-                "required": ["path"],
-            },
+        ["path"],
+    ),
+    tool_schema(
+        "read_file",
+        "Read a UTF-8 text file.",
+        {
+            "path": {"type": "string", "description": "File path."},
+            "max_chars": {"type": "integer", "description": "Maximum characters to return.", "default": 20000},
         },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "write_file",
-            "description": "Write text to a file. Overwrites by default; set append to true to append. Parent folders are created.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "path": {"type": "string", "description": "File path."},
-                    "content": {"type": "string", "description": "Exact text to write."},
-                    "append": {"type": "boolean", "description": "Append instead of overwrite.", "default": False},
-                },
-                "required": ["path", "content"],
-            },
+        ["path"],
+    ),
+    tool_schema(
+        "write_file",
+        "Write text to a file. Overwrites by default; set append to true to append. Parent folders are created.",
+        {
+            "path": {"type": "string", "description": "File path."},
+            "content": {"type": "string", "description": "Exact text to write."},
+            "append": {"type": "boolean", "description": "Append instead of overwrite.", "default": False},
         },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "create_folder",
-            "description": "Create a folder, including missing parent folders.",
-            "parameters": {
-                "type": "object",
-                "properties": {"path": {"type": "string", "description": "Folder path."}},
-                "required": ["path"],
-            },
+        ["path", "content"],
+    ),
+    tool_schema(
+        "edit_file",
+        "Replace exact text in a UTF-8 file. Use enough old_text context to make the edit unique unless replace_all is true.",
+        {
+            "path": {"type": "string", "description": "File path."},
+            "old_text": {"type": "string", "description": "Existing text to replace."},
+            "new_text": {"type": "string", "description": "Replacement text."},
+            "replace_all": {"type": "boolean", "description": "Replace every occurrence.", "default": False},
         },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "fetch_url",
-            "description": "Fetch one web page or text web resource and return extracted text plus links.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "url": {"type": "string", "description": "HTTP or HTTPS URL."},
-                    "max_chars": {"type": "integer", "description": "Maximum text characters to return.", "default": 20000},
-                },
-                "required": ["url"],
-            },
+        ["path", "old_text", "new_text"],
+    ),
+    tool_schema(
+        "copy_path",
+        "Copy a file or folder to a destination.",
+        {
+            "source": {"type": "string", "description": "Existing file or folder."},
+            "destination": {"type": "string", "description": "Destination path."},
+            "overwrite": {"type": "boolean", "description": "Allow replacing or merging into an existing destination.", "default": False},
         },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "crawl_website",
-            "description": "Breadth-first crawl web pages starting from a URL and return extracted text plus links for each page.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "start_url": {"type": "string", "description": "HTTP or HTTPS URL where crawling starts."},
-                    "max_pages": {"type": "integer", "description": "Maximum pages to crawl.", "default": 5},
-                    "max_chars_per_page": {"type": "integer", "description": "Maximum text characters per page.", "default": 12000},
-                    "same_site_only": {"type": "boolean", "description": "Only follow links on the starting site.", "default": True},
-                },
-                "required": ["start_url"],
-            },
+        ["source", "destination"],
+    ),
+    tool_schema(
+        "move_path",
+        "Move or rename a file or folder.",
+        {
+            "source": {"type": "string", "description": "Existing file or folder."},
+            "destination": {"type": "string", "description": "Destination path."},
+            "overwrite": {"type": "boolean", "description": "Allow replacing an existing destination.", "default": False},
         },
-    },
+        ["source", "destination"],
+    ),
+    tool_schema(
+        "create_folder",
+        "Create a folder, including missing parent folders.",
+        {"path": {"type": "string", "description": "Folder path."}},
+        ["path"],
+    ),
+    tool_schema(
+        "find_files",
+        "Find files or folders below a root using a glob pattern such as *.py or **/*.md.",
+        {
+            "root": {"type": "string", "description": "Starting folder.", "default": "."},
+            "pattern": {"type": "string", "description": "Glob filename/path pattern.", "default": "*"},
+            "max_results": {"type": "integer", "description": "Maximum results.", "default": 500},
+        },
+        [],
+    ),
+    tool_schema(
+        "search_files",
+        "Search UTF-8 text files below a root using a regular expression.",
+        {
+            "root": {"type": "string", "description": "Starting folder.", "default": "."},
+            "pattern": {"type": "string", "description": "Regular expression to search for."},
+            "glob_pattern": {"type": "string", "description": "Only search matching file names, such as *.py.", "default": "*"},
+            "max_results": {"type": "integer", "description": "Maximum matching lines.", "default": 200},
+            "context_lines": {"type": "integer", "description": "Lines before and after each match.", "default": 0},
+            "case_insensitive": {"type": "boolean", "description": "Match without regard to case.", "default": False},
+        },
+        ["pattern"],
+    ),
+    tool_schema(
+        "fetch_url",
+        "Fetch one web page or text web resource and return extracted text plus links.",
+        {
+            "url": {"type": "string", "description": "HTTP or HTTPS URL."},
+            "max_chars": {"type": "integer", "description": "Maximum text characters to return.", "default": 20000},
+        },
+        ["url"],
+    ),
+    tool_schema(
+        "download_file",
+        "Download binary or text content from a URL into a local file.",
+        {
+            "url": {"type": "string", "description": "HTTP or HTTPS URL."},
+            "path": {"type": "string", "description": "Local destination file path."},
+            "max_bytes": {"type": "integer", "description": "Maximum bytes to download.", "default": 50000000},
+        },
+        ["url", "path"],
+    ),
+    tool_schema(
+        "crawl_website",
+        "Breadth-first crawl web pages starting from a URL and return extracted text plus links for each page.",
+        {
+            "start_url": {"type": "string", "description": "HTTP or HTTPS URL where crawling starts."},
+            "max_pages": {"type": "integer", "description": "Maximum pages to crawl.", "default": 5},
+            "max_chars_per_page": {"type": "integer", "description": "Maximum text characters per page.", "default": 12000},
+            "same_site_only": {"type": "boolean", "description": "Only follow links on the starting site.", "default": True},
+        },
+        ["start_url"],
+    ),
+    tool_schema(
+        "web_search",
+        "Search the web and return titles, URLs, and snippets.",
+        {
+            "query": {"type": "string", "description": "Search query."},
+            "max_results": {"type": "integer", "description": "Maximum results.", "default": 8},
+        },
+        ["query"],
+    ),
+    tool_schema(
+        "open_in_browser",
+        "Open an HTTP, HTTPS, or file URL in the user's default browser.",
+        {"url": {"type": "string", "description": "URL to open."}},
+        ["url"],
+    ),
+    tool_schema(
+        "run_shell_command",
+        "Run a shell command directly with the current user's permissions and return stdout, stderr, and exit code.",
+        {
+            "command": {"type": "string", "description": "Shell command to execute."},
+            "cwd": {"type": "string", "description": "Working directory. Defaults to the agent project directory."},
+            "timeout_seconds": {"type": "integer", "description": "Maximum runtime before the process is terminated.", "default": 120},
+            "max_chars": {"type": "integer", "description": "Maximum output characters per stream.", "default": 30000},
+        },
+        ["command"],
+    ),
+    tool_schema(
+        "start_background_command",
+        "Start a shell command in the background and write combined output to a log file.",
+        {
+            "command": {"type": "string", "description": "Shell command to start."},
+            "cwd": {"type": "string", "description": "Working directory. Defaults to the agent project directory."},
+            "output_path": {"type": "string", "description": "Optional output log path."},
+        },
+        ["command"],
+    ),
+    tool_schema(
+        "check_background_command",
+        "Check whether a background command is still running and return its log output.",
+        {
+            "job_id": {"type": "string", "description": "Job ID returned by start_background_command."},
+            "max_chars": {"type": "integer", "description": "Maximum log characters to return.", "default": 12000},
+        },
+        ["job_id"],
+    ),
+    tool_schema(
+        "list_processes",
+        "List running processes with PID, state, CPU, memory, command, and arguments.",
+        {
+            "filter_text": {"type": "string", "description": "Only include processes containing this text."},
+            "limit": {"type": "integer", "description": "Maximum processes.", "default": 100},
+        },
+        [],
+    ),
+    tool_schema(
+        "stop_process",
+        "Send TERM, KILL, INT, or HUP to a process by PID.",
+        {
+            "pid": {"type": "integer", "description": "Process ID."},
+            "signal_name": {"type": "string", "description": "TERM, KILL, INT, or HUP.", "default": "TERM"},
+        },
+        ["pid"],
+    ),
+    tool_schema(
+        "get_system_status",
+        "Return platform, CPU, memory, disk, working directory, and loaded LM Studio model information.",
+        {},
+        [],
+    ),
 ]
 
 TOOL_FUNCTIONS = {
     "list_folder": list_folder,
     "read_file": read_file,
     "write_file": write_file,
+    "edit_file": edit_file,
+    "copy_path": copy_path,
+    "move_path": move_path,
     "create_folder": create_folder,
+    "find_files": find_files,
+    "search_files": search_files,
     "fetch_url": fetch_url,
+    "download_file": download_file,
     "crawl_website": crawl_website,
+    "web_search": web_search,
+    "open_in_browser": open_in_browser,
+    "run_shell_command": run_shell_command,
+    "start_background_command": start_background_command,
+    "check_background_command": check_background_command,
+    "list_processes": list_processes,
+    "stop_process": stop_process,
+    "get_system_status": get_system_status,
 }
+
+TOOL_GROUPS = {
+    "files": {
+        "label": "Files and folders",
+        "description": "Read, write, edit, create, list, find, and search local files and folders.",
+        "tools": ["list_folder", "read_file", "write_file", "edit_file", "copy_path", "move_path", "create_folder", "find_files", "search_files"],
+    },
+    "web": {
+        "label": "Web",
+        "description": "Fetch pages, crawl sites, search the web, and open URLs in the browser.",
+        "tools": ["fetch_url", "download_file", "crawl_website", "web_search", "open_in_browser"],
+    },
+    "shell": {
+        "label": "Shell commands",
+        "description": "Run commands directly with the current user's permissions.",
+        "tools": ["run_shell_command", "start_background_command", "check_background_command"],
+    },
+    "system": {
+        "label": "System and processes",
+        "description": "Inspect system status and list or signal local processes.",
+        "tools": ["list_processes", "stop_process", "get_system_status"],
+    },
+}
+
+CAPABILITY_PRESETS = {
+    "files_web": {"files": True, "web": True, "shell": False, "system": False},
+    "coding": {"files": True, "web": True, "shell": True, "system": False},
+    "maximum": {"files": True, "web": True, "shell": True, "system": True},
+}
+
+DEFAULT_AGENT_CAPABILITIES = copy.deepcopy(CAPABILITY_PRESETS["maximum"])
+
+
+def clean_agent_capabilities(raw=None):
+    config = get_active_config()
+    enabled = {group: bool(config.get("agent_capabilities", {}).get(group, True)) for group in TOOL_GROUPS}
+    if raw:
+        for group in TOOL_GROUPS:
+            if group in raw:
+                enabled[group] = bool(raw[group])
+    return enabled
+
+
+def enabled_tool_names():
+    enabled = clean_agent_capabilities()
+    names = []
+    for group, info in TOOL_GROUPS.items():
+        if enabled.get(group):
+            names.extend(info["tools"])
+    return set(names)
+
+
+def enabled_tools():
+    names = enabled_tool_names()
+    return [tool for tool in TOOLS if tool["function"]["name"] in names]
+
+
+def capability_payload():
+    enabled = clean_agent_capabilities()
+    groups = []
+    for key, info in TOOL_GROUPS.items():
+        groups.append(
+            {
+                "id": key,
+                "label": info["label"],
+                "description": info["description"],
+                "enabled": bool(enabled.get(key)),
+                "tools": info["tools"],
+            }
+        )
+    return {
+        "capabilities": enabled,
+        "groups": groups,
+        "presets": CAPABILITY_PRESETS,
+        "tool_count": len(enabled_tool_names()),
+    }
+
+
+def current_system_prompt():
+    enabled = clean_agent_capabilities()
+    group_lines = [
+        f"{group}: {'enabled' if enabled.get(group) else 'disabled'} ({', '.join(info['tools'])})"
+        for group, info in TOOL_GROUPS.items()
+    ]
+    return (
+        SYSTEM_PROMPT
+        + "\n\nCurrent tool capabilities:\n- "
+        + "\n- ".join(group_lines)
+        + "\nOnly use tools that are enabled. If a needed capability is disabled, tell the user which setting to enable. "
+        "Shell and process tools execute directly with the current user's operating-system permissions."
+    )
 
 
 def content_to_text(content):
@@ -889,11 +1474,13 @@ def lmstudio_chat_request(messages, config):
     payload = {
         "model": config["model"],
         "messages": messages,
-        "tools": TOOLS,
-        "tool_choice": "auto",
         "temperature": settings["temperature"],
         "max_tokens": settings["max_tokens"],
     }
+    tools = enabled_tools()
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = "auto"
     headers = {"Content-Type": "application/json"}
     if LM_API_TOKEN:
         headers["Authorization"] = f"Bearer {LM_API_TOKEN}"
@@ -911,7 +1498,6 @@ def ollama_chat_request(messages, config):
     payload = {
         "model": config["model"],
         "messages": convert_messages_for_ollama(messages),
-        "tools": TOOLS,
         "stream": False,
         "options": {
             "num_ctx": settings["context_length"],
@@ -920,6 +1506,9 @@ def ollama_chat_request(messages, config):
         },
         "keep_alive": f"{settings['keep_alive_minutes']}m",
     }
+    tools = enabled_tools()
+    if tools:
+        payload["tools"] = tools
     data = ollama_api("/api/chat", method="POST", payload=payload, timeout=LM_TIMEOUT)
     return {"choices": [{"message": data.get("message") or {}}], "raw_provider_response": data}
 
@@ -948,7 +1537,7 @@ def fallback_tool_calls(content):
             continue
         name = parsed.get("name")
         arguments = parsed.get("arguments") or {}
-        if name in TOOL_FUNCTIONS and isinstance(arguments, dict):
+        if name in enabled_tool_names() and isinstance(arguments, dict):
             calls.append(
                 {
                     "id": f"fallback_tool_call_{index + 1}",
@@ -982,6 +1571,8 @@ def normalize_tool_calls(message):
 
 
 def execute_tool(name, arguments):
+    if name not in enabled_tool_names():
+        return {"error": f"Tool is disabled or unknown: {name}"}
     function = TOOL_FUNCTIONS.get(name)
     if function is None:
         return {"error": f"Unknown tool: {name}"}
@@ -999,13 +1590,19 @@ def compact_json(value, limit=1600):
 
 
 conversation_lock = threading.Lock()
-conversation = [{"role": "system", "content": SYSTEM_PROMPT}]
+conversation = [{"role": "system", "content": current_system_prompt()}]
+
+
+def sync_conversation_system_prompt():
+    with conversation_lock:
+        if conversation and conversation[0].get("role") == "system":
+            conversation[0]["content"] = current_system_prompt()
 
 
 def reset_conversation():
     global conversation
     with conversation_lock:
-        conversation = [{"role": "system", "content": SYSTEM_PROMPT}]
+        conversation = [{"role": "system", "content": current_system_prompt()}]
 
 
 def markdown_preview_for_tool(name, arguments, result):
@@ -1028,6 +1625,8 @@ def markdown_preview_for_tool(name, arguments, result):
 def run_agent(user_text):
     global conversation
     with conversation_lock:
+        if conversation and conversation[0].get("role") == "system":
+            conversation[0]["content"] = current_system_prompt()
         conversation.append({"role": "user", "content": user_text})
         activity = []
         markdown_previews = []
@@ -1286,21 +1885,129 @@ def unload_active_model():
     raise RuntimeError(f"Unknown active provider: {provider}")
 
 
+auth_lock = threading.Lock()
+auth_sessions = {}
+PBKDF2_ITERATIONS = 200000
+
+
+def auth_is_configured():
+    return AUTH_PATH.is_file()
+
+
+def password_record(password):
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", str(password).encode("utf-8"), salt, PBKDF2_ITERATIONS)
+    return {
+        "algorithm": "pbkdf2-sha256",
+        "iterations": PBKDF2_ITERATIONS,
+        "salt": base64.b64encode(salt).decode("ascii"),
+        "hash": base64.b64encode(digest).decode("ascii"),
+    }
+
+
+def create_local_password(password):
+    password = str(password or "")
+    if len(password) < MIN_PASSWORD_LENGTH:
+        raise ValueError(f"Password must be at least {MIN_PASSWORD_LENGTH} characters")
+    if auth_is_configured():
+        raise RuntimeError("A local password is already configured")
+    AUTH_PATH.write_text(json.dumps(password_record(password), indent=2), encoding="utf-8")
+    try:
+        AUTH_PATH.chmod(0o600)
+    except OSError:
+        pass
+
+
+def verify_local_password(password):
+    try:
+        record = json.loads(AUTH_PATH.read_text(encoding="utf-8"))
+        salt = base64.b64decode(record["salt"])
+        expected = base64.b64decode(record["hash"])
+        iterations = int(record.get("iterations") or PBKDF2_ITERATIONS)
+        actual = hashlib.pbkdf2_hmac("sha256", str(password).encode("utf-8"), salt, iterations)
+        return hmac.compare_digest(actual, expected)
+    except Exception:
+        return False
+
+
+def prune_auth_sessions():
+    now = time.time()
+    expired = [token for token, expires in auth_sessions.items() if expires <= now]
+    for token in expired:
+        auth_sessions.pop(token, None)
+
+
+def create_auth_session():
+    token = secrets.token_urlsafe(32)
+    with auth_lock:
+        prune_auth_sessions()
+        auth_sessions[token] = time.time() + SESSION_TTL_SECONDS
+    return token
+
+
+def valid_auth_session(token):
+    if not token:
+        return False
+    with auth_lock:
+        expires = auth_sessions.get(token)
+        if not expires:
+            return False
+        if expires <= time.time():
+            auth_sessions.pop(token, None)
+            return False
+        return True
+
+
+def destroy_auth_session(token):
+    with auth_lock:
+        if token:
+            auth_sessions.pop(token, None)
+
+
+def session_cookie_header(token, max_age=SESSION_TTL_SECONDS):
+    return f"agent_session={token}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Strict"
+
+
+def expired_session_cookie_header():
+    return "agent_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"
+
+
 class AgentHandler(BaseHTTPRequestHandler):
     server_version = "LocalLLMAgent/2.0"
 
     def log_message(self, format, *args):
         print("%s - %s" % (self.address_string(), format % args))
 
-    def send_bytes(self, status, body, content_type):
+    def send_bytes(self, status, body, content_type, extra_headers=None):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
+        for name, value in (extra_headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
 
-    def send_json(self, status, value):
-        self.send_bytes(status, json.dumps(value, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+    def send_json(self, status, value, extra_headers=None):
+        self.send_bytes(status, json.dumps(value, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", extra_headers)
+
+    def session_token(self):
+        raw_cookie = self.headers.get("Cookie") or ""
+        jar = cookies.SimpleCookie()
+        try:
+            jar.load(raw_cookie)
+        except cookies.CookieError:
+            return None
+        morsel = jar.get("agent_session")
+        return morsel.value if morsel else None
+
+    def is_authenticated(self):
+        return valid_auth_session(self.session_token())
+
+    def require_authentication(self):
+        if self.is_authenticated():
+            return True
+        self.send_json(401, {"error": "authentication required", "authenticated": False, "configured": auth_is_configured()})
+        return False
 
     def read_json_body(self):
         length = int(self.headers.get("Content-Length", "0"))
@@ -1331,7 +2038,11 @@ class AgentHandler(BaseHTTPRequestHandler):
             self.serve_static("app.js", "text/javascript; charset=utf-8")
         elif path == "/static/style.css":
             self.serve_static("style.css", "text/css; charset=utf-8")
+        elif path == "/api/auth/status":
+            self.send_json(200, {"configured": auth_is_configured(), "authenticated": self.is_authenticated()})
         elif path == "/health":
+            if not self.require_authentication():
+                return
             active = get_active_config()
             self.send_json(
                 200,
@@ -1341,15 +2052,23 @@ class AgentHandler(BaseHTTPRequestHandler):
                     "lm_studio_url": LM_STUDIO_URL,
                     "ollama_url": OLLAMA_URL,
                     "lmstudio_token_configured": not token_is_missing(),
-                    "tools": sorted(TOOL_FUNCTIONS),
+                    "tools": sorted(enabled_tool_names()),
                 },
             )
+        elif path == "/api/agent/capabilities":
+            if not self.require_authentication():
+                return
+            self.send_json(200, capability_payload())
         elif path == "/api/models/scan":
+            if not self.require_authentication():
+                return
             try:
                 self.send_json(200, scan_providers())
             except Exception as exc:
                 self.send_json(500, {"error": f"{type(exc).__name__}: {exc}"})
         elif path == "/api/readme":
+            if not self.require_authentication():
+                return
             try:
                 content = (BASE_DIR / "README.md").read_text(encoding="utf-8")
                 self.send_json(200, {"path": str(BASE_DIR / "README.md"), "content": content})
@@ -1360,6 +2079,41 @@ class AgentHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urllib.parse.urlparse(self.path).path
+        if path == "/api/auth/logout":
+            destroy_auth_session(self.session_token())
+            self.send_json(200, {"ok": True, "authenticated": False}, {"Set-Cookie": expired_session_cookie_header()})
+            return
+        if path in {"/api/auth/setup", "/api/auth/login"}:
+            if not self.require_json_content_type():
+                return
+            try:
+                data = self.read_json_body()
+                password = str(data.get("password") or "")
+                if path == "/api/auth/setup":
+                    if auth_is_configured():
+                        self.send_json(400, {"error": "Local password is already configured"})
+                        return
+                    confirm = str(data.get("confirm") or "")
+                    if password != confirm:
+                        self.send_json(400, {"error": "Passwords do not match"})
+                        return
+                    create_local_password(password)
+                    token = create_auth_session()
+                    self.send_json(200, {"ok": True, "configured": True, "authenticated": True}, {"Set-Cookie": session_cookie_header(token)})
+                else:
+                    if not auth_is_configured():
+                        self.send_json(400, {"error": "Create a local password first"})
+                        return
+                    if not verify_local_password(password):
+                        self.send_json(401, {"error": "Incorrect password", "authenticated": False})
+                        return
+                    token = create_auth_session()
+                    self.send_json(200, {"ok": True, "authenticated": True}, {"Set-Cookie": session_cookie_header(token)})
+            except Exception as exc:
+                self.send_json(500, {"error": f"{type(exc).__name__}: {exc}"})
+            return
+        if not self.require_authentication():
+            return
         if path == "/reset":
             reset_conversation()
             self.send_json(200, {"ok": True})
@@ -1379,6 +2133,20 @@ class AgentHandler(BaseHTTPRequestHandler):
                     return
                 result = run_agent(message)
                 self.send_json(200, result)
+            elif path == "/api/agent/capabilities":
+                preset = str(data.get("preset") or "")
+                raw_capabilities = data.get("capabilities")
+                if preset:
+                    if preset not in CAPABILITY_PRESETS:
+                        self.send_json(400, {"error": f"Unknown capability preset: {preset}"})
+                        return
+                    raw_capabilities = CAPABILITY_PRESETS[preset]
+                if not isinstance(raw_capabilities, dict):
+                    self.send_json(400, {"error": "capabilities object or preset is required"})
+                    return
+                set_agent_capabilities(clean_agent_capabilities(raw_capabilities))
+                sync_conversation_system_prompt()
+                self.send_json(200, capability_payload())
             elif path == "/api/model/load":
                 self.send_json(200, load_selected_model(data))
             elif path == "/api/model/unload":

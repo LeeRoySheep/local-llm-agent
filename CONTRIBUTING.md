@@ -5,8 +5,8 @@ Contributions are welcome. By submitting a contribution, you agree that it is pr
 ## Before you start
 
 - Keep the project small and local-first.
-- Do not add advertisements, analytics, tracking, account requirements, or paid feature gates.
-- Do not commit `.env`, API tokens, model files, or other secrets.
+- Do not add advertisements, analytics, tracking, remote account requirements, or paid feature gates.
+- Do not commit `.env`, `.agent_auth.json`, API tokens, password hashes, model files, or other secrets.
 - Prefer Python standard-library solutions unless a dependency is clearly justified.
 - Keep the app usable on macOS.
 
@@ -27,14 +27,17 @@ Run these before submitting changes:
 python3 -m unittest discover -s tests -v
 python3 -m py_compile app.py
 node --check static/app.js
+bash -n scripts/build_mac_app.sh
+bash -n scripts/build_dmg.sh
+bash -n scripts/install_mac_app.sh
 ```
 
-If you change the macOS launcher, also run:
+If you change the native macOS wrapper, also compile it and inspect the generated bundle:
 
 ```bash
+swiftc -O -o /tmp/local-llm-agent-test macos/main.swift
 ./scripts/build_mac_app.sh
 ./scripts/build_dmg.sh
-bash -n scripts/install_mac_app.sh
 ```
 
 and inspect the generated `dist/Local LLM Agent.app` bundle and DMG image.

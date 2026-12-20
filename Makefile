@@ -11,6 +11,10 @@ test:
 check: test
 	python3 -m py_compile app.py
 	node --check static/app.js
+	bash -n scripts/build_mac_app.sh
+	bash -n scripts/build_dmg.sh
+	bash -n scripts/install_mac_app.sh
+	swiftc -O -o /tmp/local-llm-agent-test macos/main.swift
 
 app:
 	./scripts/build_mac_app.sh

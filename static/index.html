@@ -9,6 +9,25 @@
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+  <div id="authView" class="auth-view hidden">
+    <div class="auth-card">
+      <h1>Local LLM Agent</h1>
+      <p id="authPrompt">Create or enter the local password to continue.</p>
+      <form id="authForm">
+        <label class="field wide">
+          <span>Password</span>
+          <input id="authPassword" type="password" autocomplete="current-password" required>
+        </label>
+        <label id="authConfirmRow" class="field wide hidden">
+          <span>Confirm password</span>
+          <input id="authConfirm" type="password" autocomplete="new-password">
+        </label>
+        <button id="authSubmit" type="submit" class="primary">Unlock</button>
+      </form>
+      <div id="authStatus" class="small-note"></div>
+    </div>
+  </div>
+
   <header>
     <div>
       <h1>Local LLM Agent</h1>
@@ -18,6 +37,7 @@
       <button id="readmeButton" type="button">README</button>
       <button id="settingsButton" type="button">Settings / models</button>
       <button id="reset" type="button">Reset chat</button>
+      <button id="logoutButton" type="button">Log out</button>
       <button id="stopServer" type="button" class="stop-button">Stop server</button>
     </div>
   </header>
@@ -26,7 +46,7 @@
   <div id="status"></div>
 
   <form id="form">
-    <textarea id="input" placeholder="Ask the agent to inspect files, write Markdown files, or crawl the web…" autofocus></textarea>
+    <textarea id="input" placeholder="Ask the agent to inspect files, edit code, run commands, or research the web…" autofocus></textarea>
     <button id="send" type="submit">Send</button>
   </form>
 
@@ -69,6 +89,27 @@
         <button id="scanModels" type="button">Update model list</button>
         <span id="scanStatus" class="small-note"></span>
       </div>
+
+      <section class="capability-panel" aria-labelledby="capabilityTitle">
+        <div class="capability-header">
+          <div>
+            <h3 id="capabilityTitle">Agent capabilities</h3>
+            <div class="small-note">Changes apply immediately to the current conversation.</div>
+          </div>
+          <div id="capabilityStatus" class="small-note"></div>
+        </div>
+        <div class="preset-row" aria-label="Capability presets">
+          <button type="button" data-preset="files_web">Files + web</button>
+          <button type="button" data-preset="coding">Coding</button>
+          <button type="button" data-preset="maximum" class="danger-outline">Maximum local control</button>
+        </div>
+        <div id="capabilityList" class="capability-list">
+          <label><input id="cap-files" type="checkbox"> <strong>Files and folders</strong><span>read, write, edit, copy, move, create, list, find, and search files</span></label>
+          <label><input id="cap-web" type="checkbox"> <strong>Web</strong><span>fetch, download, crawl, search, and open pages</span></label>
+          <label><input id="cap-shell" type="checkbox"> <strong>Shell commands</strong><span>run foreground and background commands with your user permissions</span></label>
+          <label><input id="cap-system" type="checkbox"> <strong>System and processes</strong><span>inspect status and list or signal processes</span></label>
+        </div>
+      </section>
 
       <div id="providerStatus" class="provider-status"></div>
 

@@ -21,8 +21,8 @@ for file in README.md LICENSE CHANGELOG.md CONTRIBUTING.md SECURITY.md VERSION .
   install -m 0644 "$ROOT_DIR/$file" "$APP_RESOURCES/$file"
 done
 
-# Secrets and runtime state must never be bundled into the distributable app.
-rm -f "$APP_RESOURCES/.env" "$APP_RESOURCES/.agent_state.json"
+# Secrets, credentials, and runtime state must never be bundled into the distributable app.
+rm -f "$APP_RESOURCES/.env" "$APP_RESOURCES/.agent_state.json" "$APP_RESOURCES/.agent_auth.json"
 
 if command -v iconutil >/dev/null 2>&1 && command -v sips >/dev/null 2>&1; then
   ICON_MASTER="$ROOT_DIR/build/icon-1024.png"
@@ -77,17 +77,21 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
   <string>12.0</string>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+  </dict>
 </dict>
 </plist>
 PLIST
 
-cat > "$MACOS_DIR/local-llm-agent" <<'LAUNCHER'
-#!/bin/bash
-set -euo pipefail
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-APP_RESOURCES="$(cd "$HERE/../Resources/app" && pwd)"
-open -a Terminal "$APP_RESOURCES/run-server.command"
-LAUNCHER
+if ! command -v swiftc >/dev/null 2>&1; then
+  echo "error: swiftc is required to build the native macOS window app" >&2
+  echo "Install Xcode or the Xcode Command Line Tools, then run this script again." >&2
+  exit 1
+fi
+swiftc -O -o "$MACOS_DIR/local-llm-agent" "$ROOT_DIR/macos/main.swift"
 chmod +x "$MACOS_DIR/local-llm-agent"
 
 cat > "$APP_RESOURCES/run-server.command" <<'SERVER_LAUNCHER'
@@ -101,6 +105,7 @@ if [ ! -f "$CONFIG_DIR/.env" ]; then
   cp .env.example "$CONFIG_DIR/.env"
 fi
 export AGENT_ENV_FILE="$CONFIG_DIR/.env"
+export AGENT_STATE_DIR="$CONFIG_DIR"
 
 PORT="${AGENT_PORT:-}"
 if [ -z "$PORT" ]; then
@@ -111,7 +116,7 @@ PORT="${PORT:-8765}"
 if [ -z "${LOCAL_LLM_AGENT_NO_BROWSER:-}" ]; then
   (
     for _ in $(seq 1 30); do
-      if curl -fsS --max-time 1 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
+      if curl -sS --max-time 1 "http://127.0.0.1:$PORT/" >/dev/null 2>&1; then
         open -g "http://127.0.0.1:$PORT"
         exit 0
       fi
@@ -136,4 +141,4 @@ SERVER_LAUNCHER
 chmod +x "$APP_RESOURCES/run-server.command"
 
 echo "Built $APP_DIR"
-echo "No private .env or .agent_state.json files were bundled."
+echo "No private .env, .agent_state.json, or .agent_auth.json files were bundled."
