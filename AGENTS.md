@@ -84,7 +84,7 @@ Verify that app bundles do not contain secrets before publishing artifacts.
 Read `TODO.md` first when resuming. Major themes are:
 
 1. GitHub release engineering and repository polish.
-2. Licensing audit/SPDX headers while preserving GPL-3.0-or-later.
+2. Ongoing license hygiene while preserving GPL-3.0-or-later; primary source files already have copyright/SPDX notices.
 3. Linux and Windows platform support.
 4. Cross-platform CI and release artifacts.
 5. UI tests, accessibility, persistent conversations, and stronger model-capability detection.

@@ -20,9 +20,9 @@ This file is the handoff list for continuing Local LLM Agent after a break. It d
 
 ## Open-source license work
 
-The project already uses **GPL-3.0-or-later** in `LICENSE`. Remaining licensing work:
+The project already uses **GPL-3.0-or-later** in `LICENSE`, and primary source/build/test files already carry copyright and SPDX license notices. Remaining licensing work:
 
-- Add SPDX license identifiers and copyright headers to source files where appropriate.
+- Keep notices updated when adding new source files.
 - Audit every future dependency for GPL-compatible licensing before adding it.
 - Decide whether GPL-3.0-or-later remains the final license before outside contributors arrive; changing licenses becomes harder after external contributions.
 - Add a concise license notice to the macOS About panel or app metadata if an About panel is added.
