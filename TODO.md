@@ -1,0 +1,121 @@
+# Project TODO and Roadmap
+
+This file is the handoff list for continuing Local LLM Agent after a break. It describes intentional remaining work; it is not a list of current blockers.
+
+## Current status
+
+- Version: `0.4.0`
+- macOS native Swift/WebKit app exists and is installed locally at `/Applications/Local LLM Agent.app`
+- Python standard-library backend exposes 20 local tools
+- LM Studio and Ollama scanning/loading support exists
+- Password login has intentionally been removed
+- License file exists: GPL-3.0-or-later
+- Project is local-only and has no ads, analytics, tracking, paid gates, or remote service dependency
+
+## Immediate next steps
+
+1. Create a GitHub release for `v0.4.0` and attach `dist/LocalLLMAgent-0.4.0.dmg` plus its SHA-256 checksum.
+2. Add repository metadata: description, topics, homepage if desired, issue templates, and a release workflow.
+3. Confirm the public repository display is correct and branch protection/rules are configured as desired.
+
+## Open-source license work
+
+The project already uses **GPL-3.0-or-later** in `LICENSE`. Remaining licensing work:
+
+- Add SPDX license identifiers and copyright headers to source files where appropriate.
+- Audit every future dependency for GPL-compatible licensing before adding it.
+- Decide whether GPL-3.0-or-later remains the final license before outside contributors arrive; changing licenses becomes harder after external contributions.
+- Add a concise license notice to the macOS About panel or app metadata if an About panel is added.
+- Keep the project policy explicit: no ads, analytics, tracking, paid unlocks, or remote service dependency.
+
+## All-platform versions
+
+macOS is currently the only packaged platform. To create true cross-platform versions:
+
+### Shared backend/frontend
+
+- Audit path handling for Windows and Linux compatibility.
+- Replace or abstract macOS-specific Application Support paths with per-platform config directories.
+- Test shell-command execution differences on macOS, Linux, and Windows.
+- Keep the backend Python-standard-library-only where feasible.
+- Add automated tests that run on macOS, Ubuntu, and Windows in CI.
+
+### Linux
+
+- Create a Linux launcher and desktop entry.
+- Package as an AppImage, `.deb`, or both.
+- Test LM Studio Linux integration and Ollama Linux integration.
+- Document Linux-specific Python and browser requirements.
+
+### Windows
+
+- Create a Windows launcher or native shell wrapper.
+- Decide how to package/embed Python or document a Python requirement.
+- Package as an installer or portable `.zip`.
+- Test paths, process control, shell commands, line endings, and browser launching.
+- Document Windows security implications clearly.
+
+### Release engineering
+
+- Build artifacts in CI for macOS, Linux, and Windows.
+- Publish checksums for every artifact.
+- Consider macOS signing/notarization if the project gains users.
+- Consider Windows signing only if there is a legitimate certificate and release process.
+
+## Product and safety work
+
+- Preserve the current no-login design by default; do not silently reintroduce authentication.
+- If a future network-access mode is added, make any protection explicitly opt-in and clearly documented.
+- Keep resource warnings advisory rather than hard blocks.
+- Add a clearer in-app warning describing what each capability preset permits.
+- Add a first-run safety acknowledgement only if it does not become a hard gate or authentication mechanism.
+- Consider optional per-conversation transcripts/export while keeping local-only storage.
+
+## Agent capability work
+
+- Improve tool-use-ready model detection; current filtering depends on provider metadata.
+- Add structured tool-call repair/retry guidance for weaker local models.
+- Add cancellation for long-running model generation where provider APIs support it.
+- Add safer process-inspection filtering and clearer background-job cleanup.
+- Evaluate optional file-watch or workspace-aware tools without weakening the intentional broad local authority.
+
+## UX work
+
+- Persist multiple conversations locally if desired.
+- Add conversation search/export.
+- Improve Markdown/code-block presentation and copying.
+- Add keyboard shortcuts and accessibility audits.
+- Add a compact tool-activity timeline.
+- Improve error messages when LM Studio/Ollama are unavailable.
+
+## Quality and verification
+
+- Add browser/UI end-to-end tests.
+- Add integration tests with a mock LM Studio/Ollama server so CI does not require real models.
+- Keep `make check` fast and dependency-free.
+- Expand tests around state migration, path handling, model scanning, and shutdown behavior.
+- Test upgrades from older runtime state directories.
+
+## Break/resume checklist
+
+Before a break:
+
+1. Stop the app with **Stop & Quit** or `/api/server/stop`.
+2. Confirm port `8765` is closed.
+3. Unload local models if memory should be freed.
+4. Do not delete runtime `.env` or `.agent_state.json` unless intentionally resetting configuration.
+
+To resume:
+
+```bash
+cd /Users/leeroystevenson/PycharmProjects/lmstudio-agent
+open "/Applications/Local LLM Agent.app"
+```
+
+or run from source:
+
+```bash
+python3 app.py
+```
+
+Then open `http://127.0.0.1:8765`, scan models, and load the desired tool-ready model.

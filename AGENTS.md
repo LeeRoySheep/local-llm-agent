@@ -1,0 +1,111 @@
+# Agent Handoff Notes
+
+These instructions are for future coding agents and maintainers working in this repository.
+
+## Project intent
+
+Local LLM Agent is a free, open-source, local-first desktop agent for tool-ready local models. It is intended for local edge-case and security testing. It must remain free of ads, analytics, tracking, paid gates, and remote service dependency.
+
+The project is licensed under **GPL-3.0-or-later**; see `LICENSE`.
+
+## Non-negotiable product constraints
+
+- The default app intentionally has **no password login, account system, or session requirement**. Do not silently reintroduce authentication.
+- The default agent intentionally has broad local authority when capabilities are enabled. Do not silently add sandboxes or per-action confirmation walls.
+- Resource warnings are advisory, not hard blocks.
+- Capability presets are the supported way to reduce power.
+- Keep the server bound to `127.0.0.1` unless the user explicitly requests otherwise and understands the risk.
+- Keep the Python backend dependency-light; it currently uses only the standard library.
+- Keep the frontend plain HTML/CSS/JavaScript unless the maintainer explicitly approves a framework migration.
+
+## Secrets and runtime files
+
+Never commit or bundle these files:
+
+- `.env`
+- `.agent_state.json`
+- `.agent_auth.json` if a legacy copy exists
+- API tokens, password hashes, cookies, or other credentials
+
+The app may read configuration from the repository during source runs and from `~/Library/Application Support/LocalLLMAgent/` when packaged. Do not copy real secrets into `dist/`, app bundles, git history, examples, screenshots, or logs.
+
+## Important paths
+
+- Backend: `app.py`
+- Frontend: `static/index.html`, `static/app.js`, `static/style.css`
+- macOS native wrapper: `macos/main.swift`
+- Build scripts: `scripts/build_mac_app.sh`, `scripts/build_dmg.sh`, `scripts/install_mac_app.sh`
+- Tests: `tests/test_app.py`
+- Roadmap/handoff list: `TODO.md`
+- Installed local app: `/Applications/Local LLM Agent.app`
+- Packaged runtime config: `~/Library/Application Support/LocalLLMAgent/`
+- Packaged backend log: `~/Library/Logs/LocalLLMAgent.log`
+
+## Verification commands
+
+Run before committing functional changes:
+
+```bash
+make check
+```
+
+This currently runs:
+
+```bash
+python3 -m unittest discover -s tests -v
+python3 -m py_compile app.py
+node --check static/app.js
+bash -n scripts/build_mac_app.sh
+bash -n scripts/build_dmg.sh
+bash -n scripts/install_mac_app.sh
+swiftc -O -o /tmp/local-llm-agent-test macos/main.swift
+```
+
+For release packaging:
+
+```bash
+./scripts/build_dmg.sh
+```
+
+Verify that app bundles do not contain secrets before publishing artifacts.
+
+## Current architecture notes
+
+- The backend is a `ThreadingHTTPServer` bound to `127.0.0.1:8765` by default.
+- The macOS app is a native Swift/AppKit/WebKit shell that starts `app.py` as a child process.
+- The web UI and native shell can request `/api/server/stop` without login.
+- There are 20 agent tools in four capability groups: files, web, shell, and system/process control.
+- Capability settings are per-conversation runtime state and are not sandbox enforcement.
+- LM Studio uses the OpenAI-compatible API plus LM Studio-specific model management endpoints.
+- Ollama support uses local Ollama APIs and is optional.
+
+## Remaining major work
+
+Read `TODO.md` first when resuming. Major themes are:
+
+1. GitHub release engineering and repository polish.
+2. Licensing audit/SPDX headers while preserving GPL-3.0-or-later.
+3. Linux and Windows platform support.
+4. Cross-platform CI and release artifacts.
+5. UI tests, accessibility, persistent conversations, and stronger model-capability detection.
+
+## Break/resume state
+
+At the time this file was created, the maintainer intended to pause work. Before resuming, inspect live processes rather than assuming state:
+
+```bash
+pgrep -fl 'Local LLM Agent|app.py' || true
+curl -sS --max-time 1 http://127.0.0.1:8765/health || true
+```
+
+To start again:
+
+```bash
+open "/Applications/Local LLM Agent.app"
+```
+
+or:
+
+```bash
+python3 app.py
+```
