@@ -8,6 +8,8 @@ Local LLM Agent is a free, open-source, local-first desktop agent for tool-ready
 
 The project is licensed under **GPL-3.0-or-later**; see `LICENSE`.
 
+Public repository: <https://github.com/LeeRoySheep/local-llm-agent>
+
 ## Non-negotiable product constraints
 
 - The default app intentionally has **no password login, account system, or session requirement**. Do not silently reintroduce authentication.

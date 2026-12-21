@@ -2,6 +2,8 @@
 
 **A free, open-source, local-first macOS agent app for tool-ready local models.**
 
+**Repository:** <https://github.com/LeeRoySheep/local-llm-agent>
+
 Local LLM Agent connects a native macOS window and browser-based chat interface to models running in LM Studio or Ollama. It can scan local model providers, switch models, adjust load settings, render Markdown, import compatible Hugging Face GGUF files into LM Studio, and give the model powerful local tools.
 
 The project contains **no advertisements, analytics, tracking, paid unlocks, or remote service dependency**.
@@ -79,7 +81,8 @@ No Python packages need to be installed.
 ## Quick start from source
 
 ```bash
-cd /Users/leeroystevenson/PycharmProjects/lmstudio-agent
+git clone https://github.com/LeeRoySheep/local-llm-agent.git
+cd local-llm-agent
 cp .env.example .env
 ```
 

@@ -11,6 +11,7 @@ This file is the handoff list for continuing Local LLM Agent after a break. It d
 - Password login has intentionally been removed
 - License file exists: GPL-3.0-or-later
 - Project is local-only and has no ads, analytics, tracking, paid gates, or remote service dependency
+- Public repository: <https://github.com/LeeRoySheep/local-llm-agent>
 
 ## Immediate next steps
 
@@ -108,7 +109,7 @@ Before a break:
 To resume:
 
 ```bash
-cd /Users/leeroystevenson/PycharmProjects/lmstudio-agent
+cd /path/to/local-llm-agent
 open "/Applications/Local LLM Agent.app"
 ```
 
