@@ -1,10 +1,10 @@
 # Local LLM Agent
 
-**A free, open-source, local-first macOS agent app for tool-ready local models.**
+**A free, open-source, local-first agent app for tool-ready local models.**
 
 **Repository:** <https://github.com/LeeRoySheep/local-llm-agent>
 
-Local LLM Agent connects a native macOS window and browser-based chat interface to models running in LM Studio or Ollama. It can scan local model providers, switch models, adjust load settings, render Markdown, import compatible Hugging Face GGUF files into LM Studio, and give the model powerful local tools.
+Local LLM Agent connects a native macOS window, an iOS companion shell, and a browser-based chat interface to models running in LM Studio or Ollama. It can scan local model providers, switch models, adjust load settings, render Markdown, import compatible Hugging Face GGUF files into LM Studio, and give the model powerful local tools.
 
 The project contains **no advertisements, analytics, tracking, paid unlocks, or remote service dependency**.
 
@@ -31,6 +31,7 @@ The maximum-capability mode is dangerous if pointed at important files, producti
 ## Features
 
 - Native macOS window app using Swift, AppKit, and WebKit
+- Native iOS/iPadOS companion app using SwiftUI and WebKit
 - Embedded local Python backend; no external runtime dependency beyond Python 3
 - No password, login, account, or session requirement
 - Native **Stop & Quit** control that stops the backend
@@ -73,6 +74,7 @@ Capability presets:
 - LM Studio with its local server enabled
 - An LM Studio API token
 - Xcode or Xcode Command Line Tools for building the native macOS app (`swiftc`)
+- Full Xcode with the iOS Simulator SDK for building the iOS companion app
 - Optional: Ollama
 - Optional: GGUF files in the Hugging Face cache
 
@@ -129,6 +131,46 @@ dist/LocalLLMAgent-<version>.dmg
 ```
 
 The app is unsigned and unnotarized, which is normal for a locally built open-source project. Locally built copies normally open directly; downloaded unsigned copies may require right-click → **Open** depending on the recipient's Gatekeeper settings.
+
+## Build the iOS companion app
+
+The first iOS phase is a native SwiftUI/WebKit companion shell. It checks `/health`, shows the active model and tool count, and loads the existing local agent web UI in a `WKWebView`.
+
+Build for the iOS Simulator:
+
+```bash
+./scripts/build_ios_app.sh
+```
+
+This creates:
+
+```text
+dist/Local LLM Agent iOS.app
+```
+
+Build and launch it in the default iPad Pro 11-inch simulator:
+
+```bash
+./scripts/run_ios_simulator.sh
+```
+
+Choose a different available simulator with:
+
+```bash
+IOS_SIMULATOR="iPhone 18 Pro" ./scripts/run_ios_simulator.sh
+```
+
+In the Simulator, the default backend URL is:
+
+```text
+http://127.0.0.1:8765
+```
+
+That reaches the backend running on the host Mac.
+
+For a physical iPad or iPhone, the iOS app must use the Mac's LAN address, for example `http://192.168.1.20:8765`. Set `AGENT_HOST=0.0.0.0` in the backend `.env` only on a trusted network, restart the backend, and then enter the Mac URL in the iOS app. This exposes the no-login agent API to that network, so do not use it on public or untrusted networks.
+
+The iOS project lives in `ios/` and can be regenerated from `ios/project.yml` with XcodeGen. The generated Xcode project is also committed so XcodeGen is not required for normal builds. Standalone on-device model inference and mobile-native tools are planned later; the current iOS phase intentionally uses the desktop backend.
 
 ## Install into Applications
 
@@ -271,6 +313,8 @@ node --check static/app.js
 bash -n scripts/build_mac_app.sh
 bash -n scripts/build_dmg.sh
 bash -n scripts/install_mac_app.sh
+bash -n scripts/build_ios_app.sh
+bash -n scripts/run_ios_simulator.sh
 ```
 
 Build-test the native Swift executable without making a full bundle:
@@ -279,13 +323,20 @@ Build-test the native Swift executable without making a full bundle:
 swiftc -O -o /tmp/local-llm-agent-test macos/main.swift
 ```
 
+Build the iOS Simulator app:
+
+```bash
+make ios
+```
+
 Project layout:
 
 ```text
 app.py                 stdlib-only local server, agent loop, and tools
-static/                browser interface used by the native app
+static/                browser interface used by the native apps
 macos/main.swift       native AppKit/WebKit window and backend lifecycle
-scripts/               macOS app, DMG, icon, and install scripts
+ios/                   native SwiftUI/WebKit iOS companion app
+scripts/               platform build, DMG, icon, install, and simulator scripts
 tests/                 stdlib unittest suite
 .env.example           non-secret configuration template
 VERSION                project version used by macOS build scripts

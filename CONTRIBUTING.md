@@ -30,6 +30,8 @@ node --check static/app.js
 bash -n scripts/build_mac_app.sh
 bash -n scripts/build_dmg.sh
 bash -n scripts/install_mac_app.sh
+bash -n scripts/build_ios_app.sh
+bash -n scripts/run_ios_simulator.sh
 ```
 
 If you change the native macOS wrapper, also compile it and inspect the generated bundle:
@@ -41,6 +43,15 @@ swiftc -O -o /tmp/local-llm-agent-test macos/main.swift
 ```
 
 and inspect the generated `dist/Local LLM Agent.app` bundle and DMG image.
+
+If you change the iOS companion app, regenerate the Xcode project when `ios/project.yml` changes and build the Simulator target:
+
+```bash
+(cd ios && xcodegen generate --spec project.yml)
+./scripts/build_ios_app.sh
+```
+
+The generated `ios/LocalLLMAgentMobile.xcodeproj` is committed so XcodeGen is optional for normal builds.
 
 ## Style
 

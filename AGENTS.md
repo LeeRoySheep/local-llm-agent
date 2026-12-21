@@ -36,7 +36,8 @@ The app may read configuration from the repository during source runs and from `
 - Backend: `app.py`
 - Frontend: `static/index.html`, `static/app.js`, `static/style.css`
 - macOS native wrapper: `macos/main.swift`
-- Build scripts: `scripts/build_mac_app.sh`, `scripts/build_dmg.sh`, `scripts/install_mac_app.sh`
+- iOS companion app: `ios/LocalLLMAgentMobile/` and `ios/project.yml`
+- Build scripts: `scripts/build_mac_app.sh`, `scripts/build_dmg.sh`, `scripts/install_mac_app.sh`, `scripts/build_ios_app.sh`, `scripts/run_ios_simulator.sh`
 - Tests: `tests/test_app.py`
 - Roadmap/handoff list: `TODO.md`
 - Installed local app: `/Applications/Local LLM Agent.app`
@@ -60,6 +61,8 @@ node --check static/app.js
 bash -n scripts/build_mac_app.sh
 bash -n scripts/build_dmg.sh
 bash -n scripts/install_mac_app.sh
+bash -n scripts/build_ios_app.sh
+bash -n scripts/run_ios_simulator.sh
 swiftc -O -o /tmp/local-llm-agent-test macos/main.swift
 ```
 
@@ -69,13 +72,21 @@ For release packaging:
 ./scripts/build_dmg.sh
 ```
 
+For the iOS Simulator companion app:
+
+```bash
+./scripts/build_ios_app.sh
+./scripts/run_ios_simulator.sh
+```
+
 Verify that app bundles do not contain secrets before publishing artifacts.
 
 ## Current architecture notes
 
 - The backend is a `ThreadingHTTPServer` bound to `127.0.0.1:8765` by default.
 - The macOS app is a native Swift/AppKit/WebKit shell that starts `app.py` as a child process.
-- The web UI and native shell can request `/api/server/stop` without login.
+- The iOS app is a native SwiftUI/WebKit companion that checks `/health` and displays the existing web UI. It does not run the Python backend on-device.
+- The web UI and native shells can request `/api/server/stop` without login.
 - There are 20 agent tools in four capability groups: files, web, shell, and system/process control.
 - Capability settings are per-conversation runtime state and are not sandbox enforcement.
 - LM Studio uses the OpenAI-compatible API plus LM Studio-specific model management endpoints.
@@ -87,9 +98,10 @@ Read `TODO.md` first when resuming. Major themes are:
 
 1. GitHub release engineering and repository polish.
 2. Ongoing license hygiene while preserving GPL-3.0-or-later; primary source files already have copyright/SPDX notices.
-3. Linux and Windows platform support.
-4. Cross-platform CI and release artifacts.
-5. UI tests, accessibility, persistent conversations, and stronger model-capability detection.
+3. Physical iPhone/iPad pairing/signing and eventually standalone mobile runtime research.
+4. Linux and Windows platform support.
+5. Cross-platform CI and release artifacts.
+6. UI tests, accessibility, persistent conversations, and stronger model-capability detection.
 
 ## Break/resume state
 

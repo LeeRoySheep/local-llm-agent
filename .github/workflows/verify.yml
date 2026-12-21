@@ -36,12 +36,17 @@ jobs:
       - name: Build macOS app and disk image
         run: ./scripts/build_dmg.sh
 
+      - name: Build iOS simulator app
+        run: ./scripts/build_ios_app.sh
+
       - name: Verify app bundle structure
         run: |
           test -x "dist/Local LLM Agent.app/Contents/MacOS/local-llm-agent"
           test -x "dist/Local LLM Agent.app/Contents/Resources/app/run-server.command"
           test -f "dist/Local LLM Agent.app/Contents/Info.plist"
           test -f "dist/LocalLLMAgent-$(tr -d '[:space:]' < VERSION).dmg"
+          test -x "dist/Local LLM Agent iOS.app/Local LLM Agent"
+          test -f "dist/Local LLM Agent iOS.app/Info.plist"
           test ! -e "dist/Local LLM Agent.app/Contents/Resources/app/.env"
           test ! -e "dist/Local LLM Agent.app/Contents/Resources/app/.agent_state.json"
           test ! -e "dist/Local LLM Agent.app/Contents/Resources/app/.agent_auth.json"

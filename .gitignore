@@ -6,6 +6,9 @@ __pycache__/
 .DS_Store
 dist/
 build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
 *.egg-info/
 .pytest_cache/
 .coverage

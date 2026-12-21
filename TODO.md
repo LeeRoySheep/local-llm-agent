@@ -4,8 +4,9 @@ This file is the handoff list for continuing Local LLM Agent after a break. It d
 
 ## Current status
 
-- Version: `0.4.0`
+- Version: `0.5.0`
 - macOS native Swift/WebKit app exists and is installed locally at `/Applications/Local LLM Agent.app`
+- iOS/iPadOS SwiftUI/WebKit companion app exists, builds for the Simulator, and connects to the Mac backend
 - Python standard-library backend exposes 20 local tools
 - LM Studio and Ollama scanning/loading support exists
 - Password login has intentionally been removed
@@ -15,7 +16,7 @@ This file is the handoff list for continuing Local LLM Agent after a break. It d
 
 ## Immediate next steps
 
-1. Create a GitHub release for `v0.4.0` and attach `dist/LocalLLMAgent-0.4.0.dmg` plus its SHA-256 checksum.
+1. Create a GitHub release for `v0.5.0` and attach the rebuilt macOS DMG plus its SHA-256 checksum.
 2. Add repository metadata: description, topics, homepage if desired, issue templates, and a release workflow.
 3. Confirm the public repository display is correct and branch protection/rules are configured as desired.
 
@@ -31,7 +32,7 @@ The project already uses **GPL-3.0-or-later** in `LICENSE`, and primary source/b
 
 ## All-platform versions
 
-macOS is currently the only packaged platform. To create true cross-platform versions:
+macOS is packaged, and the first iOS/iPadOS companion phase builds for the Simulator. Full cross-platform versions still require the following work:
 
 ### Shared backend/frontend
 
@@ -56,9 +57,25 @@ macOS is currently the only packaged platform. To create true cross-platform ver
 - Test paths, process control, shell commands, line endings, and browser launching.
 - Document Windows security implications clearly.
 
+### iOS and iPadOS
+
+- Phase 1 is built: native SwiftUI/WebKit companion app, Simulator build, backend URL setting, health status, reload, and Stop Server control.
+- Test the physical iPad Pro 11-inch target with `AGENT_HOST=0.0.0.0` on a trusted network only.
+- Add an easier LAN discovery/pairing flow for physical devices.
+- Add a native iOS chat/API client instead of relying only on `WKWebView`.
+- Add physical-device signing instructions and a selectable development team.
+- Evaluate standalone on-device inference separately; iOS cannot provide the desktop agent's unrestricted shell/process/file-system tools.
+- Review GPLv3 versus App Store/TestFlight distribution requirements before store distribution.
+
+### Android
+
+- No Android app exists yet.
+- Decide between a companion client to the desktop backend and a standalone reduced-capability app.
+- Evaluate embedded Python, Kotlin/Rust backend options, and mobile-safe tool boundaries.
+
 ### Release engineering
 
-- Build artifacts in CI for macOS, Linux, and Windows.
+- Build artifacts in CI for macOS, Linux, Windows, and iOS Simulator.
 - Publish checksums for every artifact.
 - Consider macOS signing/notarization if the project gains users.
 - Consider Windows signing only if there is a legitimate certificate and release process.

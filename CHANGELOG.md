@@ -2,6 +2,16 @@
 
 All notable project changes are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses simple semantic versioning.
 
+## [0.5.0] - 2026-12-22
+
+### Added
+
+- Native iOS/iPadOS companion app using SwiftUI and WebKit
+- Configurable backend URL, health/status display, reload, and Stop Server controls on iOS
+- Generated iOS app icon and simulator build/run scripts
+- XcodeGen project specification plus a committed generated Xcode project
+- Continuous-integration build verification for the iOS Simulator app
+
 ## [0.4.0] - 2026-12-20
 
 ### Removed
