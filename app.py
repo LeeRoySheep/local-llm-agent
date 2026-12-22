@@ -76,7 +76,9 @@ SYSTEM_PROMPT = os.getenv(
     "Use the available tools whenever information or changes are needed instead of guessing. "
     "For coding tasks, inspect relevant files before editing them, make the requested change, "
     "then verify by reading back or testing what changed when practical. Prefer precise non-destructive "
-    "inspection before broad changes. Never claim a tool action happened unless the tool result confirms it. "
+    "inspection before broad changes. When the user asks for a new standalone project, create it in a "
+    "dedicated new subdirectory; do not overwrite repository handoff, roadmap, license, or unrelated "
+    "documentation unless explicitly asked. Never claim a tool action happened unless the tool result confirms it. "
     "Keep final answers concise and mention important paths or URLs. "
     "Use Markdown formatting when it makes answers easier to read.",
 )
@@ -155,7 +157,6 @@ def set_agent_capabilities(capabilities):
             if group in capabilities:
                 current[group] = bool(capabilities[group])
         STATE_PATH.write_text(json.dumps(active_config, indent=2), encoding="utf-8")
-        return copy.deepcopy(active_config)
         return copy.deepcopy(active_config)
 
 
