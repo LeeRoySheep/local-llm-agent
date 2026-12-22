@@ -28,6 +28,8 @@ The app intentionally has:
 
 The maximum-capability mode is dangerous if pointed at important files, production systems, or untrusted prompts. Keep the server bound to `127.0.0.1` and use the capability presets to reduce power when maximum control is not needed.
 
+The configurable workspace is the default starting folder for relative file paths and shell commands. It is an organization default, not a sandbox: absolute paths and explicit working directories remain available when capabilities are enabled.
+
 ## Features
 
 - Native macOS window app using Swift, AppKit, and WebKit
@@ -46,6 +48,7 @@ The maximum-capability mode is dangerous if pointed at important files, producti
 - Model loading and switching from the web interface
 - Advisory resource warnings for memory pressure and oversized settings
 - Per-conversation agent capability controls and presets
+- Configurable agent workspace for new projects and relative tool paths
 - Python standard-library-only backend runtime
 
 ## Agent tools
@@ -65,7 +68,7 @@ Capability presets:
 - **Coding** — files, web, and shell commands; no process-control tools
 - **Maximum local control** — all file, web, shell, system, and process tools
 
-`run_shell_command` executes through the local shell and returns stdout, stderr, exit code, and timeout status. `stop_process` can send `TERM`, `KILL`, `INT`, or `HUP` to a selected PID. Treat both as equivalent to giving the model direct access to your user account.
+`run_shell_command` executes through the local shell and returns stdout, stderr, exit code, and timeout status. `stop_process` can send `TERM`, `KILL`, `INT`, or `HUP` to a selected PID. Relative file paths, downloads, and shell working directories default to the configured agent workspace; absolute paths and explicit working directories remain available. Treat enabled tools as equivalent to giving the model direct access to your user account.
 
 ## Requirements
 
@@ -208,7 +211,8 @@ Important files there include:
 
 ```text
 .env                 non-bundled local configuration
-.agent_state.json    selected provider/model/settings/capabilities
+.agent_state.json    selected provider/model/settings/capabilities/workspace
+workspace/           default folder for relative agent file and shell work
 ```
 
 The backend log is written to:
@@ -237,7 +241,7 @@ MAX_TOKENS=2048
 TEMPERATURE=0.2
 ```
 
-Packaged launches also set `AGENT_STATE_DIR` so runtime state stays in the user's Application Support directory instead of inside the app bundle.
+Packaged launches also set `AGENT_STATE_DIR` so runtime state stays in the user's Application Support directory instead of inside the app bundle. The default workspace is `workspace/` inside that runtime directory; source runs therefore use `./workspace/` and packaged app runs use `~/Library/Application Support/LocalLLMAgent/workspace/`. Change it in **Settings / models → Agent workspace** or set an initial `AGENT_WORKSPACE` value in `.env`.
 
 ## Shutdown controls
 
@@ -338,6 +342,7 @@ macos/main.swift       native AppKit/WebKit window and backend lifecycle
 ios/                   native SwiftUI/WebKit iOS companion app
 scripts/               platform build, DMG, icon, install, and simulator scripts
 tests/                 stdlib unittest suite
+workspace/             generated default workspace for source runs; ignored by git
 .env.example           non-secret configuration template
 VERSION                project version used by macOS build scripts
 LICENSE                GPL-3.0 license text

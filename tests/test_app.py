@@ -100,6 +100,56 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(parser.links, ["/docs"])
 
 
+class WorkspaceTests(unittest.TestCase):
+    def use_temporary_workspace(self, directory):
+        original_config = app.get_active_config()
+        original_state_path = app.STATE_PATH
+        app.STATE_PATH = Path(directory) / "state.json"
+        app.set_workspace(str(Path(directory) / "agent-work"))
+        return original_config, original_state_path
+
+    def restore_workspace(self, original_config, original_state_path):
+        app.STATE_PATH = original_state_path
+        app.set_active_config(
+            original_config["provider"],
+            original_config["model"],
+            original_config["settings"],
+        )
+        app.set_workspace(original_config.get("workspace") or app.DEFAULT_WORKSPACE)
+
+    def test_relative_file_paths_and_shell_default_to_workspace(self):
+        original_config = app.get_active_config()
+        original_state_path = app.STATE_PATH
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                self.use_temporary_workspace(directory)
+                workspace = (Path(directory) / "agent-work").resolve()
+                write_result = app.write_file("projects/pong/todo.md", "private task list\n")
+                self.assertEqual(Path(write_result["path"]), workspace / "projects" / "pong" / "todo.md")
+                self.assertEqual((workspace / "projects" / "pong" / "todo.md").read_text(), "private task list\n")
+                shell_result = app.run_shell_command("pwd", timeout_seconds=5)
+                self.assertEqual(Path(shell_result["cwd"]), workspace)
+                self.assertEqual(Path(shell_result["stdout"].strip()), workspace)
+        finally:
+            self.restore_workspace(original_config, original_state_path)
+
+    def test_workspace_setting_persists_in_active_state(self):
+        original_config = app.get_active_config()
+        original_state_path = app.STATE_PATH
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                state_path = Path(directory) / "state.json"
+                app.STATE_PATH = state_path
+                workspace = (Path(directory) / "new-project").resolve()
+                app.set_workspace(str(workspace))
+                saved = json.loads(state_path.read_text(encoding="utf-8"))
+                self.assertEqual(saved["workspace"], str(workspace.resolve()))
+                self.assertTrue(workspace.is_dir())
+                self.assertEqual(app.workspace_payload()["path"], str(workspace.resolve()))
+        finally:
+            self.restore_workspace(original_config, original_state_path)
+
+
 class FileToolTests(unittest.TestCase):
     def test_write_read_and_list_file(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -171,7 +221,8 @@ class FileToolTests(unittest.TestCase):
             self.assertEqual(moved.read_text(encoding="utf-8"), "content")
 
     def test_run_shell_command_captures_output(self):
-        result = app.run_shell_command("printf 'agent-test'", timeout_seconds=5)
+        with tempfile.TemporaryDirectory() as directory:
+            result = app.run_shell_command("printf 'agent-test'", cwd=directory, timeout_seconds=5)
         self.assertEqual(result["exit_code"], 0)
         self.assertEqual(result["stdout"], "agent-test")
         self.assertFalse(result["timed_out"])
@@ -179,7 +230,7 @@ class FileToolTests(unittest.TestCase):
     def test_background_shell_command_reports_output_and_exit(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "job.log"
-            started = app.start_background_command("printf 'background-test'", output_path=str(output))
+            started = app.start_background_command("printf 'background-test'", cwd=directory, output_path=str(output))
             self.assertTrue(started["started"])
             job = app.background_jobs[started["job_id"]]["process"]
             job.wait(timeout=5)

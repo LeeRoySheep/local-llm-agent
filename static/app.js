@@ -35,6 +35,9 @@ const resourceWarnings = document.getElementById('resourceWarnings');
 const loadModelButton = document.getElementById('loadModel');
 const unloadModelButton = document.getElementById('unloadModel');
 const loadStatus = document.getElementById('loadStatus');
+const workspacePath = document.getElementById('workspacePath');
+const saveWorkspaceButton = document.getElementById('saveWorkspace');
+const workspaceStatus = document.getElementById('workspaceStatus');
 
 const fields = {
   contextLength: document.getElementById('contextLength'),
@@ -54,6 +57,7 @@ let modelEntries = [];
 let settingsInitialized = false;
 let readmeLoaded = false;
 let capabilitiesLoaded = false;
+let workspaceLoaded = false;
 
 function escapeHtml(value) {
   return String(value)
@@ -385,6 +389,7 @@ function openSettings() {
   settingsModal.classList.remove('hidden');
   if (!scanData) scanModels();
   if (!capabilitiesLoaded) loadCapabilities();
+  if (!workspaceLoaded) loadWorkspace();
 }
 
 function openReadme() {
@@ -532,6 +537,35 @@ async function saveCapabilities(payload) {
   } catch (error) {
     capabilityStatus.textContent = String(error.message || error);
     await loadCapabilities();
+  }
+}
+
+async function loadWorkspace() {
+  try {
+    const response = await fetch('/api/agent/workspace');
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Could not load workspace');
+    workspacePath.value = data.path;
+    workspaceStatus.textContent = data.path;
+    workspaceLoaded = true;
+  } catch (error) {
+    workspaceStatus.textContent = String(error.message || error);
+  }
+}
+
+async function saveWorkspace() {
+  workspaceStatus.textContent = 'Updating workspace…';
+  saveWorkspaceButton.disabled = true;
+  try {
+    const data = await postJson('/api/agent/workspace', {path: workspacePath.value.trim()});
+    workspacePath.value = data.path;
+    workspaceStatus.textContent = data.path;
+    workspaceLoaded = true;
+  } catch (error) {
+    workspaceStatus.textContent = String(error.message || error);
+    await loadWorkspace();
+  } finally {
+    saveWorkspaceButton.disabled = false;
   }
 }
 
@@ -744,6 +778,7 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') showChat();
 });
 scanModelsButton.addEventListener('click', scanModels);
+saveWorkspaceButton.addEventListener('click', saveWorkspace);
 
 loadModelButton.addEventListener('click', async () => {
   const entry = selectedEntry();

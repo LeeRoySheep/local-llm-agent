@@ -27,6 +27,7 @@ Never commit or bundle these files:
 - `.env`
 - `.agent_state.json`
 - `.agent_auth.json` if a legacy copy exists
+- `workspace/` contents generated or created by the agent
 - API tokens, password hashes, cookies, or other credentials
 
 The app may read configuration from the repository during source runs and from `~/Library/Application Support/LocalLLMAgent/` when packaged. Do not copy real secrets into `dist/`, app bundles, git history, examples, screenshots, or logs.
@@ -40,8 +41,9 @@ The app may read configuration from the repository during source runs and from `
 - Build scripts: `scripts/build_mac_app.sh`, `scripts/build_dmg.sh`, `scripts/install_mac_app.sh`, `scripts/build_ios_app.sh`, `scripts/run_ios_simulator.sh`
 - Tests: `tests/test_app.py`
 - Roadmap/handoff list: `TODO.md`
+- Source-run default agent workspace: `workspace/` (ignored by git)
 - Installed local app: `/Applications/Local LLM Agent.app`
-- Packaged runtime config: `~/Library/Application Support/LocalLLMAgent/`
+- Packaged runtime config and default workspace: `~/Library/Application Support/LocalLLMAgent/` and `~/Library/Application Support/LocalLLMAgent/workspace/`
 - Packaged backend log: `~/Library/Logs/LocalLLMAgent.log`
 
 ## Verification commands
@@ -89,6 +91,7 @@ Verify that app bundles do not contain secrets before publishing artifacts.
 - The web UI and native shells can request `/api/server/stop` without login.
 - There are 20 agent tools in four capability groups: files, web, shell, and system/process control.
 - Capability settings are per-conversation runtime state and are not sandbox enforcement.
+- Relative file paths, downloads, and shell working directories default to the configured workspace. The workspace is an organizational default, not a security boundary; absolute paths remain available.
 - LM Studio uses the OpenAI-compatible API plus LM Studio-specific model management endpoints.
 - Ollama support uses local Ollama APIs and is optional.
 

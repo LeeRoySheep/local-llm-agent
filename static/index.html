@@ -91,6 +91,23 @@
         </div>
       </section>
 
+      <section class="capability-panel" aria-labelledby="workspaceTitle">
+        <div class="capability-header">
+          <div>
+            <h3 id="workspaceTitle">Agent workspace</h3>
+            <div class="small-note">Relative file paths and shell commands start here. Absolute paths remain available.</div>
+          </div>
+          <div id="workspaceStatus" class="small-note"></div>
+        </div>
+        <label class="field wide">
+          <span>Workspace folder</span>
+          <input id="workspacePath" type="text" spellcheck="false" placeholder="~/LocalLLMAgent/workspace">
+        </label>
+        <div class="toolbar-row">
+          <button id="saveWorkspace" type="button">Set workspace</button>
+        </div>
+      </section>
+
       <div id="providerStatus" class="provider-status"></div>
 
       <label class="field wide">

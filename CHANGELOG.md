@@ -2,6 +2,17 @@
 
 All notable project changes are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses simple semantic versioning.
 
+## [Unreleased]
+
+### Added
+
+- Configurable agent workspace used for relative file paths, downloads, and shell working directories
+
+### Fixed
+
+- New standalone agent projects no longer default to writing inside the application source repository
+- Removed a duplicate unreachable return in capability-state handling
+
 ## [0.5.0] - 2026-12-22
 
 ### Added

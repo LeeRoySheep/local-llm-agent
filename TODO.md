@@ -8,6 +8,7 @@ This file is the handoff list for continuing Local LLM Agent after a break. It d
 - macOS native Swift/WebKit app exists and is installed locally at `/Applications/Local LLM Agent.app`
 - iOS/iPadOS SwiftUI/WebKit companion app exists, builds for the Simulator, and connects to the Mac backend
 - Python standard-library backend exposes 20 local tools
+- Relative file and shell work defaults to a configurable workspace; absolute paths remain available by design
 - LM Studio and Ollama scanning/loading support exists
 - Password login has intentionally been removed
 - License file exists: GPL-3.0-or-later
@@ -95,7 +96,7 @@ macOS is packaged, and the first iOS/iPadOS companion phase builds for the Simul
 - Add structured tool-call repair/retry guidance for weaker local models.
 - Add cancellation for long-running model generation where provider APIs support it.
 - Add safer process-inspection filtering and clearer background-job cleanup.
-- Evaluate optional file-watch or workspace-aware tools without weakening the intentional broad local authority.
+- Improve workspace management with clearer project switching, workspace previews, or multiple named workspaces without weakening broad local authority.
 
 ## UX work
 

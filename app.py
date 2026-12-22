@@ -59,6 +59,9 @@ def load_environment():
 
 load_environment()
 
+workspace_env = Path(os.path.expandvars(os.path.expanduser(os.getenv("AGENT_WORKSPACE", "workspace"))))
+DEFAULT_WORKSPACE = (workspace_env if workspace_env.is_absolute() else RUNTIME_DIR / workspace_env).resolve()
+
 LM_STUDIO_URL = os.getenv("LM_STUDIO_URL", "http://127.0.0.1:1234/v1").rstrip("/")
 LM_API_TOKEN = os.getenv("LM_API_TOKEN") or os.getenv("LM_STUDIO_API_KEY") or ""
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
@@ -103,7 +106,26 @@ def default_active_config():
         "model": os.getenv("LM_MODEL", ""),
         "settings": copy.deepcopy(DEFAULT_SETTINGS),
         "agent_capabilities": {"files": True, "web": True, "shell": True, "system": True},
+        "workspace": str(DEFAULT_WORKSPACE),
     }
+
+
+def clean_workspace(path):
+    raw = str(path or "").strip()
+    if not raw:
+        return DEFAULT_WORKSPACE
+    candidate = Path(os.path.expandvars(os.path.expanduser(raw)))
+    if not candidate.is_absolute():
+        candidate = RUNTIME_DIR / candidate
+    return candidate.resolve()
+
+
+def workspace_path():
+    path = clean_workspace(get_active_config().get("workspace"))
+    if path.exists() and not path.is_dir():
+        raise ValueError(f"Agent workspace is not a folder: {path}")
+    path.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 def load_active_config():
@@ -122,6 +144,8 @@ def load_active_config():
                     for group, enabled in saved["agent_capabilities"].items():
                         if group in config["agent_capabilities"]:
                             config["agent_capabilities"][group] = bool(enabled)
+                if saved.get("workspace"):
+                    config["workspace"] = str(clean_workspace(saved["workspace"]))
         except Exception:
             pass
     return config
@@ -140,13 +164,38 @@ def set_active_config(provider, model, settings):
     global active_config
     with active_lock:
         previous_capabilities = active_config.get("agent_capabilities") or {}
+        previous_workspace = active_config.get("workspace") or str(DEFAULT_WORKSPACE)
         active_config = {
             "provider": provider,
             "model": model,
             "settings": copy.deepcopy(settings),
             "agent_capabilities": copy.deepcopy(previous_capabilities),
+            "workspace": previous_workspace,
         }
         STATE_PATH.write_text(json.dumps(active_config, indent=2), encoding="utf-8")
+
+
+def set_workspace(path):
+    global active_config
+    folder = clean_workspace(path)
+    if folder.exists() and not folder.is_dir():
+        raise ValueError(f"Agent workspace is not a folder: {folder}")
+    folder.mkdir(parents=True, exist_ok=True)
+    with active_lock:
+        active_config["workspace"] = str(folder)
+        STATE_PATH.write_text(json.dumps(active_config, indent=2), encoding="utf-8")
+        return copy.deepcopy(active_config)
+
+
+def workspace_payload():
+    config = get_active_config()
+    folder = workspace_path()
+    return {
+        "path": str(folder),
+        "default": str(DEFAULT_WORKSPACE),
+        "source_root": str(BASE_DIR),
+        "active": config,
+    }
 
 
 def set_agent_capabilities(capabilities):
@@ -637,8 +686,12 @@ def json_result(**items):
     return items
 
 
-def expand_path(path):
-    return Path(os.path.expandvars(os.path.expanduser(str(path)))).resolve()
+def expand_path(path, base=None):
+    candidate = Path(os.path.expandvars(os.path.expanduser(str(path))))
+    if not candidate.is_absolute():
+        base_path = expand_path(base) if base else workspace_path()
+        candidate = base_path / candidate
+    return candidate.resolve()
 
 
 def list_folder(path, limit=200):
@@ -785,7 +838,8 @@ def search_files(root=".", pattern="", glob_pattern="*", max_results=200, contex
 def run_shell_command(command, cwd=None, timeout_seconds=120, max_chars=30000):
     timeout_seconds = positive_int(timeout_seconds, "timeout_seconds")
     max_chars = positive_int(max_chars, "max_chars")
-    workdir = expand_path(cwd or BASE_DIR)
+    workdir = expand_path(cwd or workspace_path())
+    workdir.mkdir(parents=True, exist_ok=True)
     started = time.time()
     try:
         completed = subprocess.run(
@@ -835,7 +889,8 @@ background_jobs_lock = threading.Lock()
 
 
 def start_background_command(command, cwd=None, output_path=None):
-    workdir = expand_path(cwd or BASE_DIR)
+    workdir = expand_path(cwd or workspace_path())
+    workdir.mkdir(parents=True, exist_ok=True)
     job_id = secrets.token_hex(6)
     if output_path:
         log_path = expand_path(output_path)
@@ -963,7 +1018,7 @@ def get_system_status():
         machine=platform.machine(),
         python_version=platform.python_version(),
         cpu_count=os.cpu_count(),
-        cwd=str(BASE_DIR),
+        cwd=str(workspace_path()),
         memory=system_memory_info(),
         disk={"total_bytes": disk.total, "used_bytes": disk.used, "free_bytes": disk.free},
         lmstudio_loaded_models=loaded,
@@ -1421,6 +1476,10 @@ def current_system_prompt():
     ]
     return (
         SYSTEM_PROMPT
+        + "\n\nCurrent workspace: "
+        + str(workspace_path())
+        + "\nRelative file paths and shell commands default to this workspace. Do not modify the Local LLM Agent "
+        "source code, handoff, roadmap, license, or other unrelated project files unless the user explicitly asks."
         + "\n\nCurrent tool capabilities:\n- "
         + "\n- ".join(group_lines)
         + "\nOnly use tools that are enabled. If a needed capability is disabled, tell the user which setting to enable. "
@@ -1941,6 +2000,11 @@ class AgentHandler(BaseHTTPRequestHandler):
             )
         elif path == "/api/agent/capabilities":
             self.send_json(200, capability_payload())
+        elif path == "/api/agent/workspace":
+            try:
+                self.send_json(200, workspace_payload())
+            except Exception as exc:
+                self.send_json(500, {"error": f"{type(exc).__name__}: {exc}"})
         elif path == "/api/models/scan":
             try:
                 self.send_json(200, scan_providers())
@@ -1976,6 +2040,13 @@ class AgentHandler(BaseHTTPRequestHandler):
                     return
                 result = run_agent(message)
                 self.send_json(200, result)
+            elif path == "/api/agent/workspace":
+                if not data.get("path"):
+                    self.send_json(400, {"error": "workspace path is required"})
+                    return
+                set_workspace(data.get("path"))
+                sync_conversation_system_prompt()
+                self.send_json(200, workspace_payload())
             elif path == "/api/agent/capabilities":
                 preset = str(data.get("preset") or "")
                 raw_capabilities = data.get("capabilities")
