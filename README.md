@@ -51,6 +51,7 @@ The configurable workspace is the default starting folder for relative file path
 - Configurable agent workspace for new projects and relative tool paths
 - Guided first-run tour covering model setup, workspace, capabilities, chat, and shutdown
 - Opt-in local debug workflow log with trace IDs, timestamps, prompts, model responses, tool calls, results, and errors
+- Deterministic Xcode environment preflight for iOS/macOS/Xcode coding requests
 - About/help tab with repository link, GPL notice, and PayPal donation link
 - Python standard-library-only backend runtime
 

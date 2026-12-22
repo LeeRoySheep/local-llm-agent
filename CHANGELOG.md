@@ -4,6 +4,10 @@ All notable project changes are documented here. The format is based on [Keep a 
 
 ## [Unreleased]
 
+### Fixed
+
+- Added a deterministic Xcode toolchain preflight for iOS/macOS/Xcode requests and strengthened the agent instruction to verify local tools before giving installation advice
+
 ## [0.6.0] - 2026-12-22
 
 ### Added

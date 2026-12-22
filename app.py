@@ -80,7 +80,11 @@ SYSTEM_PROMPT = os.getenv(
     "run local commands, and inspect local processes using the enabled capabilities. "
     "Use the available tools whenever information or changes are needed instead of guessing. "
     "For coding tasks, inspect relevant files before editing them, make the requested change, "
-    "then verify by reading back or testing what changed when practical. Prefer precise non-destructive "
+    "then verify by reading back or testing what changed when practical. When asked to check, use, "
+    "install, or build with local tools such as Xcode, verify the real environment with the available "
+    "tools before giving instructions; report command output instead of claiming a tool is missing. "
+    "If an attempt fails, diagnose the exact error and try a different concrete step instead of "
+    "repeating the same instructions. Prefer precise non-destructive "
     "inspection before broad changes. When the user asks for a new standalone project, create it in a "
     "dedicated new subdirectory; do not overwrite repository handoff, roadmap, license, or unrelated "
     "documentation unless explicitly asked. Never claim a tool action happened unless the tool result confirms it. "
@@ -1764,6 +1768,46 @@ def markdown_preview_for_tool(name, arguments, result):
     return {"path": path, "content": content[:50000], "truncated": truncated}
 
 
+def xcode_environment_preflight(user_text, trace_id):
+    text = user_text.lower()
+    apple_tooling = re.search(r"\b(xcode|xcodebuild|swiftui|swift package|ios|ipados|iphone|ipad)\b", text)
+    action = re.search(r"\b(build|check|code|create|develop|fix|install|installed|make|open|setup|test|use|verify)\b", text)
+    if not apple_tooling or not action or "run_shell_command" not in enabled_tool_names():
+        return None
+    arguments = {
+        "command": (
+            "printf 'xcodebuild: '; command -v xcodebuild || true; "
+            "xcodebuild -version 2>&1 || true; "
+            "printf 'developer-dir: '; xcode-select -p 2>&1 || true; "
+            "printf 'first-launch-status: '; xcodebuild -checkFirstLaunchStatus 2>&1 || true"
+        ),
+        "timeout_seconds": 30,
+    }
+    record_workflow_event(
+        "tool_call",
+        {"round": 0, "tool": "run_shell_command", "raw_arguments": arguments, "call_id": "xcode_environment_preflight"},
+        trace_id=trace_id,
+    )
+    result = execute_tool("run_shell_command", arguments)
+    record_workflow_event(
+        "tool_result",
+        {"round": 0, "tool": "run_shell_command", "arguments": arguments, "result": result, "call_id": "xcode_environment_preflight"},
+        trace_id=trace_id,
+    )
+    activity = {
+        "round": 0,
+        "tool": "run_shell_command",
+        "arguments": arguments,
+        "result_preview": compact_json(result),
+    }
+    note = (
+        "Environment preflight already checked the local Xcode toolchain. "
+        "Use this result instead of asking the user to check or install Xcode again:\n"
+        + json.dumps(result, ensure_ascii=False, indent=2)
+    )
+    return note, activity
+
+
 def run_agent_steps(user_text, trace_id):
     global conversation
     with conversation_lock:
@@ -1772,6 +1816,11 @@ def run_agent_steps(user_text, trace_id):
         conversation.append({"role": "user", "content": user_text})
         activity = []
         markdown_previews = []
+        preflight = xcode_environment_preflight(user_text, trace_id)
+        if preflight:
+            note, activity_item = preflight
+            conversation.append({"role": "system", "content": note})
+            activity.append(activity_item)
 
         for round_number in range(MAX_TOOL_ROUNDS):
             record_workflow_event(

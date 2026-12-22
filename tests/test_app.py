@@ -1,5 +1,6 @@
 # Copyright (C) 2026 Local LLM Agent contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
+import copy
 import json
 import sys
 import tempfile
@@ -190,6 +191,51 @@ class DebugWorkflowTests(unittest.TestCase):
             app.DEBUG_LOG_PATH = original_log_path
             app.conversation = original_conversation
             app.chat_request = original_chat_request
+            app.set_active_config(
+                original_config["provider"],
+                original_config["model"],
+                original_config["settings"],
+            )
+            app.set_workspace(original_config.get("workspace") or app.DEFAULT_WORKSPACE)
+            app.set_debug_logging(bool(original_config.get("debug_logging")))
+
+    def test_xcode_request_gets_environment_preflight_before_model_reply(self):
+        original_config = app.get_active_config()
+        original_state_path = app.STATE_PATH
+        original_log_path = app.DEBUG_LOG_PATH
+        original_conversation = app.conversation
+        original_chat_request = app.chat_request
+        original_execute_tool = app.execute_tool
+        captured_messages = []
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                app.STATE_PATH = Path(directory) / "state.json"
+                app.DEBUG_LOG_PATH = Path(directory) / "workflow.jsonl"
+                app.conversation = [{"role": "system", "content": app.current_system_prompt()}]
+                app.execute_tool = lambda name, arguments: {
+                    "command": arguments["command"],
+                    "cwd": "/tmp/workspace",
+                    "stdout": "Xcode 27.3\nBuild version 27C47\n",
+                    "stderr": "",
+                    "exit_code": 0,
+                    "timed_out": False,
+                }
+
+                def fake_chat(messages):
+                    captured_messages.extend(copy.deepcopy(messages))
+                    return {"choices": [{"message": {"role": "assistant", "content": "Xcode is installed"}, "finish_reason": "stop"}]}
+
+                app.chat_request = fake_chat
+                result = app.run_agent("Please code an iOS app in Xcode")
+                self.assertEqual(result["activity"][0]["round"], 0)
+                self.assertEqual(result["activity"][0]["tool"], "run_shell_command")
+                self.assertIn("Xcode 27.3", captured_messages[-1]["content"])
+        finally:
+            app.STATE_PATH = original_state_path
+            app.DEBUG_LOG_PATH = original_log_path
+            app.conversation = original_conversation
+            app.chat_request = original_chat_request
+            app.execute_tool = original_execute_tool
             app.set_active_config(
                 original_config["provider"],
                 original_config["model"],
