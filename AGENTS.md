@@ -27,6 +27,7 @@ Never commit or bundle these files:
 - `.env`
 - `.agent_state.json`
 - `.agent_auth.json` if a legacy copy exists
+- `.agent_workflow.jsonl` debug traces, which may contain prompts, tool output, paths, or secrets
 - `workspace/` contents generated or created by the agent
 - API tokens, password hashes, cookies, or other credentials
 
@@ -92,6 +93,7 @@ Verify that app bundles do not contain secrets before publishing artifacts.
 - There are 20 agent tools in four capability groups: files, web, shell, and system/process control.
 - Capability settings are per-conversation runtime state and are not sandbox enforcement.
 - Relative file paths, downloads, and shell working directories default to the configured workspace. The workspace is an organizational default, not a security boundary; absolute paths remain available.
+- Debug workflow tracing is opt-in and writes local `.agent_workflow.jsonl` entries containing prompts, model snapshots, tool data, timestamps, sequences, and trace IDs; do not commit or share logs without review.
 - LM Studio uses the OpenAI-compatible API plus LM Studio-specific model management endpoints.
 - Ollama support uses local Ollama APIs and is optional.
 

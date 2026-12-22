@@ -22,7 +22,7 @@ for file in README.md LICENSE CHANGELOG.md CONTRIBUTING.md SECURITY.md VERSION .
 done
 
 # Secrets, credentials, and runtime state must never be bundled into the distributable app.
-rm -f "$APP_RESOURCES/.env" "$APP_RESOURCES/.agent_state.json" "$APP_RESOURCES/.agent_auth.json"
+rm -f "$APP_RESOURCES/.env" "$APP_RESOURCES/.agent_state.json" "$APP_RESOURCES/.agent_auth.json" "$APP_RESOURCES/.agent_workflow.jsonl"
 
 if command -v iconutil >/dev/null 2>&1 && command -v sips >/dev/null 2>&1; then
   ICON_MASTER="$ROOT_DIR/build/icon-1024.png"
@@ -141,4 +141,4 @@ SERVER_LAUNCHER
 chmod +x "$APP_RESOURCES/run-server.command"
 
 echo "Built $APP_DIR"
-echo "No private .env, .agent_state.json, or .agent_auth.json files were bundled."
+echo "No private .env, .agent_state.json, .agent_auth.json, or .agent_workflow.jsonl files were bundled."

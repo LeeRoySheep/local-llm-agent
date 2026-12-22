@@ -4,11 +4,12 @@ This file is the handoff list for continuing Local LLM Agent after a break. It d
 
 ## Current status
 
-- Version: `0.5.0`
+- Version: `0.6.0`
 - macOS native Swift/WebKit app exists and is installed locally at `/Applications/Local LLM Agent.app`
 - iOS/iPadOS SwiftUI/WebKit companion app exists, builds for the Simulator, and connects to the Mac backend
 - Python standard-library backend exposes 20 local tools
 - Relative file and shell work defaults to a configurable workspace; absolute paths remain available by design
+- Help/About includes a guided setup tour, GPL/repository information, PayPal donation link, and opt-in local workflow tracing
 - LM Studio and Ollama scanning/loading support exists
 - Password login has intentionally been removed
 - License file exists: GPL-3.0-or-later
@@ -17,7 +18,7 @@ This file is the handoff list for continuing Local LLM Agent after a break. It d
 
 ## Immediate next steps
 
-1. Create a GitHub release for `v0.5.0` and attach the rebuilt macOS DMG plus its SHA-256 checksum.
+1. Create a GitHub release for `v0.6.0` and attach the rebuilt macOS DMG plus its SHA-256 checksum.
 2. Add repository metadata: description, topics, homepage if desired, issue templates, and a release workflow.
 3. Confirm the public repository display is correct and branch protection/rules are configured as desired.
 

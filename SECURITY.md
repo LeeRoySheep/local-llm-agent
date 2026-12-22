@@ -16,7 +16,8 @@ There is no application-level authorization boundary after the server starts. En
 
 - Never commit `.env` or API tokens.
 - Never commit runtime state or local credential material.
-- Platform app builds must not bundle a real `.env` or `.agent_state.json` file.
+- Treat `.agent_workflow.jsonl` as sensitive: debug mode can contain prompts, paths, file contents, command output, and accidental secrets.
+- Platform app builds must not bundle a real `.env`, `.agent_state.json`, or `.agent_workflow.jsonl` file.
 - Token values belong in the local environment files documented in `README.md`.
 
 ## Supported versions

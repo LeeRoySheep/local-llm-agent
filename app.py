@@ -24,6 +24,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -33,6 +34,7 @@ runtime_dir_raw = os.getenv("AGENT_STATE_DIR")
 RUNTIME_DIR = Path(os.path.expandvars(os.path.expanduser(runtime_dir_raw))).resolve() if runtime_dir_raw else BASE_DIR
 RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
 STATE_PATH = RUNTIME_DIR / ".agent_state.json"
+DEBUG_LOG_PATH = RUNTIME_DIR / ".agent_workflow.jsonl"
 
 
 def load_dotenv(path):
@@ -107,6 +109,7 @@ def default_active_config():
         "settings": copy.deepcopy(DEFAULT_SETTINGS),
         "agent_capabilities": {"files": True, "web": True, "shell": True, "system": True},
         "workspace": str(DEFAULT_WORKSPACE),
+        "debug_logging": False,
     }
 
 
@@ -146,6 +149,8 @@ def load_active_config():
                             config["agent_capabilities"][group] = bool(enabled)
                 if saved.get("workspace"):
                     config["workspace"] = str(clean_workspace(saved["workspace"]))
+                if "debug_logging" in saved:
+                    config["debug_logging"] = bool(saved.get("debug_logging"))
         except Exception:
             pass
     return config
@@ -165,12 +170,14 @@ def set_active_config(provider, model, settings):
     with active_lock:
         previous_capabilities = active_config.get("agent_capabilities") or {}
         previous_workspace = active_config.get("workspace") or str(DEFAULT_WORKSPACE)
+        previous_debug_logging = bool(active_config.get("debug_logging"))
         active_config = {
             "provider": provider,
             "model": model,
             "settings": copy.deepcopy(settings),
             "agent_capabilities": copy.deepcopy(previous_capabilities),
             "workspace": previous_workspace,
+            "debug_logging": previous_debug_logging,
         }
         STATE_PATH.write_text(json.dumps(active_config, indent=2), encoding="utf-8")
 
@@ -196,6 +203,88 @@ def workspace_payload():
         "source_root": str(BASE_DIR),
         "active": config,
     }
+
+
+workflow_log_lock = threading.Lock()
+workflow_sequence = 0
+
+
+def utc_stamp():
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def new_trace_id():
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(4)
+
+
+def record_workflow_event(event, data=None, trace_id=None, force=False):
+    global workflow_sequence
+    try:
+        active = get_active_config()
+        if not force and not active.get("debug_logging"):
+            return None
+        with workflow_log_lock:
+            if workflow_sequence == 0 and DEBUG_LOG_PATH.exists():
+                workflow_sequence = sum(1 for _ in DEBUG_LOG_PATH.open("r", encoding="utf-8", errors="replace"))
+            workflow_sequence += 1
+            entry = {
+                "timestamp": utc_stamp(),
+                "sequence": workflow_sequence,
+                "trace_id": trace_id or new_trace_id(),
+                "event": event,
+                "provider": active.get("provider"),
+                "model": active.get("model"),
+                "workspace": active.get("workspace"),
+                "data": data or {},
+            }
+            DEBUG_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+            with DEBUG_LOG_PATH.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(entry, ensure_ascii=False, default=str) + "\n")
+            return entry
+    except Exception:
+        return None
+
+
+def set_debug_logging(enabled):
+    global active_config
+    enabled = bool(enabled)
+    with active_lock:
+        active_config["debug_logging"] = enabled
+        STATE_PATH.write_text(json.dumps(active_config, indent=2), encoding="utf-8")
+    record_workflow_event("debug_logging_enabled" if enabled else "debug_logging_disabled", force=True)
+    return debug_payload()
+
+
+def read_debug_entries(limit=200):
+    if not DEBUG_LOG_PATH.exists():
+        return []
+    entries = []
+    for line in DEBUG_LOG_PATH.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not line.strip():
+            continue
+        try:
+            entries.append(json.loads(line))
+        except json.JSONDecodeError:
+            entries.append({"event": "unparsed_log_line", "data": {"line": line}})
+    return entries[-max(1, int(limit or 200)):]
+
+
+def debug_payload(limit=200):
+    entries = read_debug_entries(limit=limit)
+    return {
+        "enabled": bool(get_active_config().get("debug_logging")),
+        "path": str(DEBUG_LOG_PATH),
+        "entries": entries,
+        "entry_count": len(read_debug_entries(limit=100000)),
+        "size_bytes": DEBUG_LOG_PATH.stat().st_size if DEBUG_LOG_PATH.exists() else 0,
+    }
+
+
+def clear_debug_log():
+    if DEBUG_LOG_PATH.exists():
+        DEBUG_LOG_PATH.unlink()
+    record_workflow_event("debug_log_cleared", force=True)
+    return debug_payload()
 
 
 def set_agent_capabilities(capabilities):
@@ -1675,7 +1764,7 @@ def markdown_preview_for_tool(name, arguments, result):
     return {"path": path, "content": content[:50000], "truncated": truncated}
 
 
-def run_agent(user_text):
+def run_agent_steps(user_text, trace_id):
     global conversation
     with conversation_lock:
         if conversation and conversation[0].get("role") == "system":
@@ -1685,11 +1774,26 @@ def run_agent(user_text):
         markdown_previews = []
 
         for round_number in range(MAX_TOOL_ROUNDS):
+            record_workflow_event(
+                "model_request",
+                {"round": round_number + 1, "messages": copy.deepcopy(conversation)},
+                trace_id=trace_id,
+            )
             completion = chat_request(conversation)
             choice = (completion.get("choices") or [{}])[0]
             message = choice.get("message") or {}
             text = content_to_text(message.get("content"))
             tool_calls = normalize_tool_calls(message)
+            record_workflow_event(
+                "model_response",
+                {
+                    "round": round_number + 1,
+                    "content": text,
+                    "tool_calls": tool_calls,
+                    "finish_reason": choice.get("finish_reason"),
+                },
+                trace_id=trace_id,
+            )
 
             assistant_message = {"role": "assistant", "content": text}
             if tool_calls:
@@ -1707,6 +1811,11 @@ def run_agent(user_text):
             for call in tool_calls:
                 name = call["function"]["name"]
                 raw_arguments = call["function"].get("arguments") or "{}"
+                record_workflow_event(
+                    "tool_call",
+                    {"round": round_number + 1, "tool": name, "raw_arguments": raw_arguments, "call_id": call.get("id")},
+                    trace_id=trace_id,
+                )
                 try:
                     arguments = json.loads(raw_arguments) if isinstance(raw_arguments, str) else raw_arguments
                     if not isinstance(arguments, dict):
@@ -1716,6 +1825,11 @@ def run_agent(user_text):
                     result = {"error": f"Invalid tool arguments: {exc}", "raw_arguments": raw_arguments}
                 else:
                     result = execute_tool(name, arguments)
+                record_workflow_event(
+                    "tool_result",
+                    {"round": round_number + 1, "tool": name, "arguments": arguments, "result": result, "call_id": call.get("id")},
+                    trace_id=trace_id,
+                )
 
                 preview = markdown_preview_for_tool(name, arguments, result)
                 if preview:
@@ -1743,6 +1857,34 @@ def run_agent(user_text):
             "markdown_previews": markdown_previews,
             "rounds": MAX_TOOL_ROUNDS,
         }
+
+
+def run_agent(user_text):
+    trace_id = new_trace_id()
+    active = get_active_config()
+    record_workflow_event(
+        "workflow_started",
+        {
+            "user_prompt": user_text,
+            "system_prompt": current_system_prompt(),
+            "workspace": active.get("workspace"),
+            "settings": active.get("settings"),
+            "capabilities": active.get("agent_capabilities"),
+        },
+        trace_id=trace_id,
+    )
+    try:
+        result = run_agent_steps(user_text, trace_id)
+    except Exception as exc:
+        record_workflow_event(
+            "workflow_failed",
+            {"error": f"{type(exc).__name__}: {exc}"},
+            trace_id=trace_id,
+        )
+        raise
+    record_workflow_event("workflow_finished", result, trace_id=trace_id)
+    result["trace_id"] = trace_id
+    return result
 
 
 def model_is_tool_ready_lmstudio(item):
@@ -2005,6 +2147,13 @@ class AgentHandler(BaseHTTPRequestHandler):
                 self.send_json(200, workspace_payload())
             except Exception as exc:
                 self.send_json(500, {"error": f"{type(exc).__name__}: {exc}"})
+        elif path == "/api/agent/debug":
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            try:
+                limit = int((query.get("limit") or ["200"])[0])
+            except ValueError:
+                limit = 200
+            self.send_json(200, debug_payload(limit=limit))
         elif path == "/api/models/scan":
             try:
                 self.send_json(200, scan_providers())
@@ -2036,7 +2185,9 @@ class AgentHandler(BaseHTTPRequestHandler):
                     return
                 active = get_active_config()
                 if active["provider"] == "lmstudio" and token_is_missing():
-                    self.send_json(400, {"error": "LM_API_TOKEN is missing. Paste your LM Studio API token into .env and restart this app."})
+                    error = "LM_API_TOKEN is missing. Paste your LM Studio API token into .env and restart this app."
+                    record_workflow_event("workflow_rejected", {"user_prompt": message, "error": error})
+                    self.send_json(400, {"error": error})
                     return
                 result = run_agent(message)
                 self.send_json(200, result)
@@ -2047,6 +2198,10 @@ class AgentHandler(BaseHTTPRequestHandler):
                 set_workspace(data.get("path"))
                 sync_conversation_system_prompt()
                 self.send_json(200, workspace_payload())
+            elif path == "/api/agent/debug":
+                self.send_json(200, set_debug_logging(data.get("enabled")))
+            elif path == "/api/agent/debug/clear":
+                self.send_json(200, clear_debug_log())
             elif path == "/api/agent/capabilities":
                 preset = str(data.get("preset") or "")
                 raw_capabilities = data.get("capabilities")

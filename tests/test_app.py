@@ -150,6 +150,78 @@ class WorkspaceTests(unittest.TestCase):
             self.restore_workspace(original_config, original_state_path)
 
 
+class DebugWorkflowTests(unittest.TestCase):
+    def test_debug_log_records_prompt_response_and_trace_events(self):
+        original_config = app.get_active_config()
+        original_state_path = app.STATE_PATH
+        original_log_path = app.DEBUG_LOG_PATH
+        original_conversation = app.conversation
+        original_chat_request = app.chat_request
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                app.STATE_PATH = Path(directory) / "state.json"
+                app.DEBUG_LOG_PATH = Path(directory) / "workflow.jsonl"
+                app.conversation = [{"role": "system", "content": app.current_system_prompt()}]
+                app.set_debug_logging(True)
+                app.chat_request = lambda messages: {
+                    "choices": [{"message": {"role": "assistant", "content": "debug reply"}, "finish_reason": "stop"}]
+                }
+                result = app.run_agent("log this prompt")
+                self.assertTrue(result["trace_id"])
+                events = [json.loads(line) for line in app.DEBUG_LOG_PATH.read_text(encoding="utf-8").splitlines()]
+                names = [entry["event"] for entry in events]
+                self.assertIn("debug_logging_enabled", names)
+                self.assertIn("workflow_started", names)
+                self.assertIn("model_request", names)
+                self.assertIn("model_response", names)
+                self.assertIn("workflow_finished", names)
+                workflow_events = [entry for entry in events if entry.get("trace_id") == result["trace_id"]]
+                self.assertEqual(workflow_events[0]["data"]["user_prompt"], "log this prompt")
+                self.assertEqual(workflow_events[-1]["data"]["reply"], "debug reply")
+                self.assertTrue(all(entry["timestamp"].endswith("Z") for entry in workflow_events))
+                self.assertEqual(
+                    [entry["sequence"] for entry in workflow_events],
+                    sorted(entry["sequence"] for entry in workflow_events),
+                )
+                saved = json.loads(app.STATE_PATH.read_text(encoding="utf-8"))
+                self.assertTrue(saved["debug_logging"])
+        finally:
+            app.STATE_PATH = original_state_path
+            app.DEBUG_LOG_PATH = original_log_path
+            app.conversation = original_conversation
+            app.chat_request = original_chat_request
+            app.set_active_config(
+                original_config["provider"],
+                original_config["model"],
+                original_config["settings"],
+            )
+            app.set_workspace(original_config.get("workspace") or app.DEFAULT_WORKSPACE)
+            app.set_debug_logging(bool(original_config.get("debug_logging")))
+
+    def test_debug_clear_recreates_empty_trace_log(self):
+        original_config = app.get_active_config()
+        original_state_path = app.STATE_PATH
+        original_log_path = app.DEBUG_LOG_PATH
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                app.STATE_PATH = Path(directory) / "state.json"
+                app.DEBUG_LOG_PATH = Path(directory) / "workflow.jsonl"
+                app.DEBUG_LOG_PATH.write_text('{"event":"old"}\n', encoding="utf-8")
+                payload = app.clear_debug_log()
+                self.assertEqual(payload["entry_count"], 1)
+                self.assertEqual(payload["entries"][0]["event"], "debug_log_cleared")
+        finally:
+            app.STATE_PATH = original_state_path
+            app.DEBUG_LOG_PATH = original_log_path
+            app.set_active_config(
+                original_config["provider"],
+                original_config["model"],
+                original_config["settings"],
+            )
+            app.set_workspace(original_config.get("workspace") or app.DEFAULT_WORKSPACE)
+            app.set_debug_logging(bool(original_config.get("debug_logging")))
+
+
 class FileToolTests(unittest.TestCase):
     def test_write_read_and_list_file(self):
         with tempfile.TemporaryDirectory() as directory:

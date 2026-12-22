@@ -342,6 +342,76 @@ textarea:focus, input:focus, select:focus { border-color: #6299d5; outline: none
   margin-top: 9px;
 }
 .hidden-by-provider { display: none !important; }
+.about-actions {
+  display: flex;
+  gap: 9px;
+  flex-wrap: wrap;
+  margin-top: 9px;
+}
+.button-link {
+  display: inline-block;
+  border: 1px solid #3d4655;
+  background: #252b36;
+  color: #f5f7fb;
+  border-radius: 8px;
+  padding: 8px 12px;
+  text-decoration: none;
+}
+.button-link:hover { background: #303846; }
+.donate-button { border-color: #3d83cf; background: #173d63; }
+.donate-button:hover { background: #1d4c7c; }
+.toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #aeb8c7;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.debug-preview {
+  max-height: 280px;
+  overflow: auto;
+  border: 1px solid #303947;
+  border-radius: 8px;
+  background: #0d1117;
+  color: #d6e2f0;
+  padding: 9px;
+  white-space: pre-wrap;
+  font-size: 12px;
+}
+.readme-details {
+  border-top: 1px solid #2c3542;
+  padding-top: 10px;
+  margin-top: 10px;
+}
+.readme-details summary { cursor: pointer; color: #8bc4ff; }
+.tour-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  background: rgba(0, 0, 0, .22);
+}
+.tour-card {
+  position: absolute;
+  right: 18px;
+  bottom: 18px;
+  width: min(430px, calc(100vw - 28px));
+  pointer-events: auto;
+  background: #181c23;
+  border: 1px solid #5f7fa2;
+  border-radius: 14px;
+  padding: 14px;
+  box-shadow: 0 20px 70px rgba(0, 0, 0, .55);
+}
+.tour-card p { color: #c6d1df; line-height: 1.45; margin: 8px 0; }
+.tour-highlight {
+  position: relative;
+  z-index: 61;
+  outline: 3px solid #7ec3ff !important;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 7px rgba(126, 195, 255, .16);
+}
 @media (max-width: 700px) {
   header { align-items: flex-start; flex-direction: column; }
   .header-actions { width: 100%; }

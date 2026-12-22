@@ -4,9 +4,14 @@ All notable project changes are documented here. The format is based on [Keep a 
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-22
+
 ### Added
 
 - Configurable agent workspace used for relative file paths, downloads, and shell working directories
+- Guided first-run tour covering model setup, workspace, capabilities, chat, and shutdown
+- Opt-in local JSONL workflow debugging with timestamps, sequence numbers, trace IDs, prompts, model requests/responses, tool calls/results, and errors
+- Help/About panel with repository, GPL policy, debug controls, and PayPal donation link
 
 ### Fixed
 

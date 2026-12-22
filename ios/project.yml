@@ -42,8 +42,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.localllmagent.mobile
         PRODUCT_NAME: "Local LLM Agent"
-        MARKETING_VERSION: "0.5.0"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "0.6.0"
+        CURRENT_PROJECT_VERSION: "2"
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.0"
         SWIFT_STRICT_CONCURRENCY: complete

@@ -18,6 +18,20 @@ const readmeBackChat = document.getElementById('readmeBackChat');
 const readmeOpenSettings = document.getElementById('readmeOpenSettings');
 const readmeStatus = document.getElementById('readmeStatus');
 const readmeContent = document.getElementById('readmeContent');
+const startTourButton = document.getElementById('startTour');
+const debugEnabled = document.getElementById('debugEnabled');
+const refreshDebugButton = document.getElementById('refreshDebug');
+const downloadDebugButton = document.getElementById('downloadDebug');
+const clearDebugButton = document.getElementById('clearDebug');
+const debugStatus = document.getElementById('debugStatus');
+const debugPreview = document.getElementById('debugPreview');
+const tourOverlay = document.getElementById('tourOverlay');
+const tourStep = document.getElementById('tourStep');
+const tourTitle = document.getElementById('tourTitle');
+const tourBody = document.getElementById('tourBody');
+const tourSkip = document.getElementById('tourSkip');
+const tourBack = document.getElementById('tourBack');
+const tourNext = document.getElementById('tourNext');
 const stopServerButton = document.getElementById('stopServer');
 const capabilityStatus = document.getElementById('capabilityStatus');
 const capabilityInputs = {
@@ -58,6 +72,9 @@ let settingsInitialized = false;
 let readmeLoaded = false;
 let capabilitiesLoaded = false;
 let workspaceLoaded = false;
+let debugLoaded = false;
+let tourIndex = 0;
+let tourHighlight = null;
 
 function escapeHtml(value) {
   return String(value)
@@ -290,16 +307,18 @@ async function sendMessage(text) {
   input.value = '';
   sendButton.disabled = true;
   statusBox.textContent = 'Thinking…';
+  let finalStatus = '';
   try {
     const data = await postJson('/chat', {message: text});
     addActivity(data.activity);
     addMarkdownPreviews(data.markdown_previews);
     addMessage('assistant', data.reply || '(empty reply)');
+    finalStatus = data.trace_id ? 'Trace ID: ' + data.trace_id : '';
   } catch (error) {
     addMessage('error', String(error.message || error));
   } finally {
     sendButton.disabled = false;
-    statusBox.textContent = '';
+    statusBox.textContent = finalStatus;
     input.focus();
   }
 }
@@ -396,6 +415,171 @@ function openReadme() {
   settingsModal.classList.add('hidden');
   readmeModal.classList.remove('hidden');
   loadReadme();
+  loadDebugLog();
+}
+
+function formatDebugEntry(entry) {
+  const stamp = [entry.timestamp, '#' + entry.sequence, entry.event, entry.trace_id].filter(Boolean).join('  ');
+  return stamp + '\n' + JSON.stringify(entry.data || {}, null, 2);
+}
+
+async function loadDebugLog() {
+  try {
+    const response = await fetch('/api/agent/debug?limit=80');
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Could not load debug log');
+    debugEnabled.checked = !!data.enabled;
+    debugStatus.textContent = data.entry_count + ' events · ' + formatBytes(data.size_bytes) + ' · ' + data.path;
+    debugPreview.textContent = data.entries && data.entries.length
+      ? data.entries.map(formatDebugEntry).join('\n\n')
+      : 'No workflow events recorded yet.';
+    debugLoaded = true;
+  } catch (error) {
+    debugStatus.textContent = String(error.message || error);
+  }
+}
+
+async function saveDebugEnabled() {
+  debugEnabled.disabled = true;
+  try {
+    const data = await postJson('/api/agent/debug', {enabled: debugEnabled.checked});
+    debugEnabled.checked = !!data.enabled;
+    debugStatus.textContent = data.entry_count + ' events · ' + formatBytes(data.size_bytes) + ' · ' + data.path;
+    debugPreview.textContent = data.entries && data.entries.length
+      ? data.entries.map(formatDebugEntry).join('\n\n')
+      : 'No workflow events recorded yet.';
+  } catch (error) {
+    debugStatus.textContent = String(error.message || error);
+    await loadDebugLog();
+  } finally {
+    debugEnabled.disabled = false;
+  }
+}
+
+async function downloadDebugLog() {
+  const response = await fetch('/api/agent/debug?limit=100000');
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'Could not load debug log');
+  const text = (data.entries || []).map((entry) => JSON.stringify(entry)).join('\n') + '\n';
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([text], {type: 'application/x-ndjson'}));
+  link.download = 'local-llm-agent-workflow.jsonl';
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+async function clearDebugLog() {
+  clearDebugButton.disabled = true;
+  try {
+    const data = await postJson('/api/agent/debug/clear', {});
+    debugStatus.textContent = data.entry_count + ' events · ' + formatBytes(data.size_bytes) + ' · ' + data.path;
+    debugPreview.textContent = data.entries && data.entries.length
+      ? data.entries.map(formatDebugEntry).join('\n\n')
+      : 'No workflow events recorded yet.';
+  } catch (error) {
+    debugStatus.textContent = String(error.message || error);
+  } finally {
+    clearDebugButton.disabled = false;
+  }
+}
+
+const tourSteps = [
+  {
+    title: 'Welcome to Local LLM Agent',
+    body: 'This tour covers the safe setup order: choose a local tool-ready model, set the agent workspace, choose capabilities, then chat. The app stays local and has no login.',
+  },
+  {
+    title: 'Open settings',
+    target: '#settingsButton',
+    body: 'Open Settings / models before your first chat. Tool-ready models from LM Studio and Ollama appear here.',
+  },
+  {
+    title: 'Scan providers',
+    open: 'settings',
+    target: '#scanModels',
+    body: 'Use Update model list after installing or starting LM Studio or Ollama. The app only lists models that advertise tool-use support.',
+  },
+  {
+    title: 'Choose a model',
+    open: 'settings',
+    target: '#modelSelect',
+    body: 'Choose a tool-ready local model. Smaller models are usually safer on systems with limited memory or running simulators.',
+  },
+  {
+    title: 'Choose a workspace',
+    open: 'settings',
+    target: '#workspacePath',
+    body: 'Set the workspace where relative file paths and shell commands start. New projects should live here, not in the app source folder.',
+  },
+  {
+    title: 'Choose capabilities',
+    open: 'settings',
+    target: '#capabilityList',
+    body: 'Choose the powers the model may use. Coding is a good default; Maximum local control permits files, web, shell, and process tools.',
+  },
+  {
+    title: 'Load the model',
+    open: 'settings',
+    target: '#loadModel',
+    body: 'Load or apply the selected model. Resource warnings are advisory, but large models can slow or overload the computer.',
+  },
+  {
+    title: 'Start chatting',
+    open: 'chat',
+    target: '#input',
+    body: 'Ask for specific tasks. For generated projects, mention the project folder inside your workspace when possible.',
+  },
+  {
+    title: 'Shut down safely',
+    open: 'chat',
+    target: '#stopServer',
+    body: 'Stop server shuts down the local agent backend. On macOS, Stop & Quit closes the native app too.',
+  },
+  {
+    title: 'Debug only when needed',
+    open: 'help',
+    target: '#debugTitle',
+    body: 'Enable the debug workflow log only when diagnosing a problem. It records prompts, model responses, tool calls, results, errors, timestamps, sequence numbers, and trace IDs locally.',
+    done: 'Finish',
+  },
+];
+
+function clearTourHighlight() {
+  if (tourHighlight) tourHighlight.classList.remove('tour-highlight');
+  tourHighlight = null;
+}
+
+function renderTourStep() {
+  clearTourHighlight();
+  const step = tourSteps[tourIndex];
+  if (!step) return closeTour();
+  if (step.open === 'settings') openSettings();
+  if (step.open === 'chat') showChat();
+  if (step.open === 'help') openReadme();
+  const target = step.target ? document.querySelector(step.target) : null;
+  if (target) {
+    tourHighlight = target;
+    target.classList.add('tour-highlight');
+    target.scrollIntoView({block: 'center', inline: 'nearest', behavior: 'smooth'});
+  }
+  tourStep.textContent = 'Step ' + (tourIndex + 1) + ' of ' + tourSteps.length;
+  tourTitle.textContent = step.title;
+  tourBody.textContent = step.body;
+  tourBack.disabled = tourIndex === 0;
+  tourNext.textContent = step.done || 'Next';
+  tourOverlay.classList.remove('hidden');
+}
+
+function openTour() {
+  localStorage.setItem('localLLMAgentTourSeen', 'yes');
+  tourIndex = 0;
+  renderTourStep();
+}
+
+function closeTour() {
+  clearTourHighlight();
+  tourOverlay.classList.add('hidden');
+  input.focus();
 }
 
 function providerSummary(provider) {
@@ -767,6 +951,24 @@ readmeButton.addEventListener('click', openReadme);
 closeReadme.addEventListener('click', showChat);
 readmeBackChat.addEventListener('click', showChat);
 readmeOpenSettings.addEventListener('click', openSettings);
+startTourButton.addEventListener('click', openTour);
+debugEnabled.addEventListener('change', saveDebugEnabled);
+refreshDebugButton.addEventListener('click', loadDebugLog);
+downloadDebugButton.addEventListener('click', () => {
+  downloadDebugLog().catch((error) => {
+    debugStatus.textContent = String(error.message || error);
+  });
+});
+clearDebugButton.addEventListener('click', clearDebugLog);
+tourSkip.addEventListener('click', closeTour);
+tourBack.addEventListener('click', () => {
+  tourIndex = Math.max(0, tourIndex - 1);
+  renderTourStep();
+});
+tourNext.addEventListener('click', () => {
+  tourIndex += 1;
+  renderTourStep();
+});
 closeSettings.addEventListener('click', showChat);
 settingsModal.addEventListener('click', (event) => {
   if (event.target === settingsModal) showChat();
@@ -775,7 +977,10 @@ readmeModal.addEventListener('click', (event) => {
   if (event.target === readmeModal) showChat();
 });
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') showChat();
+  if (event.key === 'Escape') {
+    if (!tourOverlay.classList.contains('hidden')) closeTour();
+    else showChat();
+  }
 });
 scanModelsButton.addEventListener('click', scanModels);
 saveWorkspaceButton.addEventListener('click', saveWorkspace);
@@ -823,3 +1028,6 @@ unloadModelButton.addEventListener('click', async () => {
 });
 
 loadHealth();
+if (!localStorage.getItem('localLLMAgentTourSeen')) {
+  setTimeout(openTour, 600);
+}

@@ -15,7 +15,7 @@
       <div id="activeModel" class="active-model">model not checked yet</div>
     </div>
     <div class="header-actions">
-      <button id="readmeButton" type="button">README</button>
+      <button id="readmeButton" type="button">Help / About</button>
       <button id="settingsButton" type="button">Settings / models</button>
       <button id="reset" type="button">Reset chat</button>
       <button id="stopServer" type="button" class="stop-button">Stop server</button>
@@ -34,19 +34,66 @@
     <div class="modal-card readme-card">
       <div class="modal-header">
         <div>
-          <h2 id="readmeTitle">README</h2>
-          <div class="small-note">Quick guide for chat, tools, models, and settings.</div>
+          <h2 id="readmeTitle">About &amp; help</h2>
+          <div class="small-note">Guided setup, workflow tracing, license, and documentation.</div>
         </div>
         <button id="closeReadme" type="button">Close</button>
       </div>
 
-      <div class="modal-nav" aria-label="README navigation">
+      <div class="modal-nav" aria-label="Help navigation">
         <button id="readmeBackChat" type="button" class="link-button">← Back to chat</button>
         <button id="readmeOpenSettings" type="button" class="link-button">Open settings / models</button>
+        <button id="startTour" type="button" class="link-button">Start guided tour</button>
       </div>
 
-      <div id="readmeStatus" class="small-note">Loading README…</div>
-      <div id="readmeContent" class="markdown-body readme-content"></div>
+      <section class="capability-panel" aria-labelledby="aboutTitle">
+        <div class="capability-header">
+          <div>
+            <h3 id="aboutTitle">About Local LLM Agent</h3>
+            <div class="small-note">GPL-3.0-or-later open source. No ads, analytics, tracking, accounts, or paid gates.</div>
+          </div>
+        </div>
+        <div class="about-actions">
+          <a class="button-link" href="https://github.com/LeeRoySheep/local-llm-agent" target="_blank" rel="noreferrer">GitHub repository</a>
+          <a class="button-link donate-button" href="https://www.paypal.com/biz/profile/leroyburninghot" target="_blank" rel="noreferrer">Donate with PayPal</a>
+        </div>
+      </section>
+
+      <section class="capability-panel" aria-labelledby="debugTitle">
+        <div class="capability-header">
+          <div>
+            <h3 id="debugTitle">Debug workflow log</h3>
+            <div class="small-note">Opt-in local JSONL tracing of prompts, model requests/responses, tool calls/results, and errors. It may contain sensitive local data.</div>
+          </div>
+          <label class="toggle-row"><input id="debugEnabled" type="checkbox"> enabled</label>
+        </div>
+        <div class="toolbar-row">
+          <button id="refreshDebug" type="button">Refresh log</button>
+          <button id="downloadDebug" type="button">Download JSONL</button>
+          <button id="clearDebug" type="button" class="danger-outline">Clear log</button>
+          <span id="debugStatus" class="small-note"></span>
+        </div>
+        <pre id="debugPreview" class="debug-preview" aria-label="Workflow log preview"></pre>
+      </section>
+
+      <details class="readme-details">
+        <summary>Full README</summary>
+        <div id="readmeStatus" class="small-note">Loading README…</div>
+        <div id="readmeContent" class="markdown-body readme-content"></div>
+      </details>
+    </div>
+  </div>
+
+  <div id="tourOverlay" class="tour-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="tourTitle">
+    <div class="tour-card">
+      <div id="tourStep" class="small-note"></div>
+      <h2 id="tourTitle"></h2>
+      <p id="tourBody"></p>
+      <div class="modal-actions">
+        <button id="tourSkip" type="button" class="link-button">Skip tour</button>
+        <button id="tourBack" type="button">Back</button>
+        <button id="tourNext" type="button" class="primary">Next</button>
+      </div>
     </div>
   </div>
 
@@ -62,7 +109,7 @@
 
       <div class="modal-nav" aria-label="Settings navigation">
         <button id="settingsBackChat" type="button" class="link-button">← Back to chat</button>
-        <button id="settingsOpenReadme" type="button" class="link-button">Open README</button>
+        <button id="settingsOpenReadme" type="button" class="link-button">Open Help / About</button>
       </div>
 
       <div class="toolbar-row">

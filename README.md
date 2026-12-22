@@ -49,6 +49,9 @@ The configurable workspace is the default starting folder for relative file path
 - Advisory resource warnings for memory pressure and oversized settings
 - Per-conversation agent capability controls and presets
 - Configurable agent workspace for new projects and relative tool paths
+- Guided first-run tour covering model setup, workspace, capabilities, chat, and shutdown
+- Opt-in local debug workflow log with trace IDs, timestamps, prompts, model responses, tool calls, results, and errors
+- About/help tab with repository link, GPL notice, and PayPal donation link
 - Python standard-library-only backend runtime
 
 ## Agent tools
@@ -69,6 +72,23 @@ Capability presets:
 - **Maximum local control** — all file, web, shell, system, and process tools
 
 `run_shell_command` executes through the local shell and returns stdout, stderr, exit code, and timeout status. `stop_process` can send `TERM`, `KILL`, `INT`, or `HUP` to a selected PID. Relative file paths, downloads, and shell working directories default to the configured agent workspace; absolute paths and explicit working directories remain available. Treat enabled tools as equivalent to giving the model direct access to your user account.
+
+## Debug workflow log and guided tour
+
+The first launch opens a guided tour covering provider scanning, tool-ready model selection, workspace setup, capabilities, chat, and shutdown. Reopen it any time from **Help / About → Start guided tour**.
+
+The optional debug workflow log records a local JSONL trace for each chat workflow:
+
+- UTC timestamp, sequence number, trace ID, provider, model, and workspace
+- user prompt and current system prompt
+- complete model request snapshots for each round
+- assistant responses and normalized tool calls
+- tool arguments and complete tool results
+- final replies, tool-round exhaustion, rejections, and errors
+
+Enable it in **Help / About → Debug workflow log**. The file is stored locally as `.agent_workflow.jsonl` in the runtime directory and is ignored by git. Disable it when finished and clear it before sharing logs because prompts, file contents, command output, or paths may contain sensitive local data.
+
+The About tab also links to the public repository, GPL license policy, and an optional PayPal donation page. Donations are optional and unlock nothing.
 
 ## Requirements
 
@@ -210,9 +230,10 @@ The app bundle does **not** contain your private `.env`, API token, or runtime s
 Important files there include:
 
 ```text
-.env                 non-bundled local configuration
-.agent_state.json    selected provider/model/settings/capabilities/workspace
-workspace/           default folder for relative agent file and shell work
+.env                    non-bundled local configuration
+.agent_state.json       selected provider/model/settings/capabilities/workspace/debug flag
+.agent_workflow.jsonl   optional local debug workflow trace; ignored by git
+workspace/              default folder for relative agent file and shell work
 ```
 
 The backend log is written to:
