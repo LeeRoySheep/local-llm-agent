@@ -6,8 +6,8 @@ All notable project changes are documented here. The format is based on [Keep a 
 
 ### Added
 
-- Ollama thinking-mode setting with agent-safe off default and support for model-default, boolean, and named thinking levels
-- Provider thinking output and token/duration metadata in opt-in workflow traces
+- Reasoning/thinking setting with agent-safe off default and provider-specific controls for Ollama and LM Studio
+- Provider reasoning output and token/duration metadata in opt-in workflow traces
 
 ### Fixed
 

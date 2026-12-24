@@ -81,6 +81,38 @@ class SettingsTests(unittest.TestCase):
         finally:
             app.ollama_api = original_ollama_api
 
+    def test_lmstudio_chat_payload_controls_reasoning_effort(self):
+        captured = []
+        original_http_json = app.http_json
+
+        def fake_http_json(method, url, payload=None, headers=None, timeout=60):
+            captured.append(payload)
+            return {"choices": [{"message": {"role": "assistant", "content": "ok"}}]}
+
+        try:
+            app.http_json = fake_http_json
+            settings = copy.deepcopy(app.DEFAULT_SETTINGS)
+            config = {"model": "qwen/qwen3.5-9b", "settings": settings}
+            messages = [{"role": "user", "content": "hello"}]
+
+            settings["think"] = False
+            app.lmstudio_chat_request(messages, config)
+            self.assertEqual(captured[-1]["reasoning_effort"], "none")
+
+            settings["think"] = True
+            app.lmstudio_chat_request(messages, config)
+            self.assertEqual(captured[-1]["reasoning_effort"], "medium")
+
+            settings["think"] = "low"
+            app.lmstudio_chat_request(messages, config)
+            self.assertEqual(captured[-1]["reasoning_effort"], "low")
+
+            settings["think"] = None
+            app.lmstudio_chat_request(messages, config)
+            self.assertNotIn("reasoning_effort", captured[-1])
+        finally:
+            app.http_json = original_http_json
+
     def test_resource_warnings_are_advisory_data(self):
         info = app.resource_warnings(
             {"size_bytes": 5 * 1024**3, "max_context_length": 1024},
@@ -438,6 +470,12 @@ class UtilityTests(unittest.TestCase):
     def test_content_to_text_handles_openai_content_parts(self):
         content = [{"type": "text", "text": "hello"}, {"type": "text", "text": " world"}]
         self.assertEqual(app.content_to_text(content), "hello world")
+
+    def test_message_thinking_text_reads_provider_reasoning_fields(self):
+        self.assertEqual(app.message_thinking_text({"thinking": "ollama reasoning"}), "ollama reasoning")
+        self.assertEqual(app.message_thinking_text({"reasoning_content": "lmstudio reasoning"}), "lmstudio reasoning")
+        self.assertEqual(app.message_thinking_text({"reasoning": {"text": "structured"}}), '{"text": "structured"}')
+        self.assertEqual(app.message_thinking_text({"content": "plain"}), "")
 
     def test_provider_response_metadata_extracts_token_counts_without_messages(self):
         completion = {

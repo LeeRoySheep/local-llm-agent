@@ -318,7 +318,7 @@ Provider references:
 | Eval batch size | LM Studio prompt evaluation batch size |
 | MoE experts | Optional expert count for supported MoE models; `0` means automatic |
 | Ollama keep alive | How long Ollama keeps the model in memory |
-| Ollama thinking | Controls Ollama reasoning output; Off is the default for agent use because some models otherwise leave the visible answer empty |
+| Reasoning / thinking | Controls provider reasoning output; Off is the default for agent use because some models otherwise leave the visible answer empty |
 | Flash attention | LM Studio flash-attention option |
 | KV cache on GPU | Whether LM Studio keeps the KV cache on GPU |
 | Unload other loaded models | Frees memory before loading the selected model |

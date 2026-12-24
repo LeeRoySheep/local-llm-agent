@@ -1617,6 +1617,16 @@ def content_to_text(content):
     return str(content)
 
 
+def message_thinking_text(message):
+    for key in ["thinking", "reasoning_content", "reasoning"]:
+        value = message.get(key)
+        if value:
+            if isinstance(value, (dict, list)):
+                return json.dumps(value, ensure_ascii=False)
+            return content_to_text(value)
+    return ""
+
+
 def provider_response_metadata(completion):
     raw = completion.get("raw_provider_response") if isinstance(completion.get("raw_provider_response"), dict) else completion
     keys = [
@@ -1657,6 +1667,16 @@ def convert_messages_for_ollama(messages):
     return converted
 
 
+def lmstudio_reasoning_effort(think):
+    if think is None:
+        return None
+    if think is False:
+        return "none"
+    if think is True:
+        return "medium"
+    return str(think)
+
+
 def lmstudio_chat_request(messages, config):
     settings = config["settings"]
     payload = {
@@ -1665,6 +1685,9 @@ def lmstudio_chat_request(messages, config):
         "temperature": settings["temperature"],
         "max_tokens": settings["max_tokens"],
     }
+    reasoning_effort = lmstudio_reasoning_effort(settings.get("think", False))
+    if reasoning_effort is not None:
+        payload["reasoning_effort"] = reasoning_effort
     tools = enabled_tools()
     if tools:
         payload["tools"] = tools
@@ -1883,7 +1906,7 @@ def run_agent_steps(user_text, trace_id):
                 {
                     "round": round_number + 1,
                     "content": text,
-                    "thinking": content_to_text(message.get("thinking")),
+                    "thinking": message_thinking_text(message),
                     "tool_calls": tool_calls,
                     "finish_reason": choice.get("finish_reason"),
                     "provider_metadata": provider_response_metadata(completion),

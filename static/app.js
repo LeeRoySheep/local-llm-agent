@@ -522,7 +522,7 @@ const tourSteps = [
     title: 'Load the model',
     open: 'settings',
     target: '#loadModel',
-    body: 'Load or apply the selected model. Resource warnings are advisory, but large models can slow or overload the computer. For Ollama, Off is the recommended thinking mode for agent use because some reasoning models otherwise leave the visible answer empty.',
+    body: 'Load or apply the selected model. Resource warnings are advisory, but large models can slow or overload the computer. Off is the recommended reasoning mode for agent use because some reasoning models otherwise leave the visible answer empty.',
   },
   {
     title: 'Start chatting',
