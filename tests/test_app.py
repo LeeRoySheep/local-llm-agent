@@ -45,6 +45,42 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(cleaned["num_experts"], 0)
         self.assertFalse(cleaned["offload_kv_cache_to_gpu"])
 
+    def test_clean_settings_normalizes_think_values(self):
+        self.assertFalse(app.clean_settings({"think": "off"})["think"])
+        self.assertTrue(app.clean_settings({"think": "on"})["think"])
+        self.assertIsNone(app.clean_settings({"think": "model"})["think"])
+        self.assertEqual(app.clean_settings({"think": "low"})["think"], "low")
+        with self.assertRaises(ValueError):
+            app.clean_settings({"think": "definitely-invalid"})
+
+    def test_ollama_chat_payload_controls_thinking(self):
+        captured = []
+        original_ollama_api = app.ollama_api
+
+        def fake_ollama_api(path, method="GET", payload=None, timeout=60):
+            captured.append(payload)
+            return {"message": {"role": "assistant", "content": "ok"}}
+
+        try:
+            app.ollama_api = fake_ollama_api
+            settings = copy.deepcopy(app.DEFAULT_SETTINGS)
+            config = {"model": "qwen3.5:4b", "settings": settings}
+            messages = [{"role": "user", "content": "hello"}]
+
+            settings["think"] = False
+            app.ollama_chat_request(messages, config)
+            self.assertIs(captured[-1]["think"], False)
+
+            settings["think"] = None
+            app.ollama_chat_request(messages, config)
+            self.assertNotIn("think", captured[-1])
+
+            settings["think"] = "low"
+            app.ollama_chat_request(messages, config)
+            self.assertEqual(captured[-1]["think"], "low")
+        finally:
+            app.ollama_api = original_ollama_api
+
     def test_resource_warnings_are_advisory_data(self):
         info = app.resource_warnings(
             {"size_bytes": 5 * 1024**3, "max_context_length": 1024},
@@ -402,6 +438,24 @@ class UtilityTests(unittest.TestCase):
     def test_content_to_text_handles_openai_content_parts(self):
         content = [{"type": "text", "text": "hello"}, {"type": "text", "text": " world"}]
         self.assertEqual(app.content_to_text(content), "hello world")
+
+    def test_provider_response_metadata_extracts_token_counts_without_messages(self):
+        completion = {
+            "choices": [],
+            "raw_provider_response": {
+                "model": "qwen3.5:4b",
+                "done_reason": "stop",
+                "prompt_eval_count": 100,
+                "eval_count": 20,
+                "message": {"content": "not metadata"},
+            },
+        }
+        metadata = app.provider_response_metadata(completion)
+        self.assertEqual(metadata["model"], "qwen3.5:4b")
+        self.assertEqual(metadata["done_reason"], "stop")
+        self.assertEqual(metadata["prompt_eval_count"], 100)
+        self.assertEqual(metadata["eval_count"], 20)
+        self.assertNotIn("message", metadata)
 
 
 if __name__ == "__main__":

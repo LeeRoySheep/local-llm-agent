@@ -84,7 +84,8 @@ SYSTEM_PROMPT = os.getenv(
     "install, or build with local tools such as Xcode, verify the real environment with the available "
     "tools before giving instructions; report command output instead of claiming a tool is missing. "
     "If an attempt fails, diagnose the exact error and try a different concrete step instead of "
-    "repeating the same instructions. Prefer precise non-destructive "
+    "repeating the same instructions. If a file or command result is truncated, never guess the missing content; "
+    "use search, a narrower command, or a larger read limit before answering. Prefer precise non-destructive "
     "inspection before broad changes. When the user asks for a new standalone project, create it in a "
     "dedicated new subdirectory; do not overwrite repository handoff, roadmap, license, or unrelated "
     "documentation unless explicitly asked. Never claim a tool action happened unless the tool result confirms it. "
@@ -103,6 +104,7 @@ DEFAULT_SETTINGS = {
     "num_experts": 0,
     "unload_others": True,
     "keep_alive_minutes": 30,
+    "think": False,
 }
 
 
@@ -667,6 +669,25 @@ def clean_settings(raw=None):
         raise ValueError("temperature must be a number") from exc
     for key in ["flash_attention", "offload_kv_cache_to_gpu", "unload_others"]:
         cleaned[key] = bool(cleaned.get(key))
+    think = cleaned.get("think", False)
+    if think is None:
+        cleaned["think"] = None
+    elif isinstance(think, bool):
+        cleaned["think"] = think
+    elif isinstance(think, str):
+        normalized = think.strip().lower()
+        if normalized in {"", "auto", "default", "model", "none", "null"}:
+            cleaned["think"] = None
+        elif normalized in {"true", "on", "yes", "1"}:
+            cleaned["think"] = True
+        elif normalized in {"false", "off", "no", "0"}:
+            cleaned["think"] = False
+        elif normalized in {"low", "medium", "high"}:
+            cleaned["think"] = normalized
+        else:
+            raise ValueError("think must be false, true, low, medium, high, or model default")
+    else:
+        raise ValueError("think must be false, true, low, medium, high, or model default")
     return cleaned
 
 
@@ -1596,6 +1617,27 @@ def content_to_text(content):
     return str(content)
 
 
+def provider_response_metadata(completion):
+    raw = completion.get("raw_provider_response") if isinstance(completion.get("raw_provider_response"), dict) else completion
+    keys = [
+        "id",
+        "model",
+        "created",
+        "created_at",
+        "done",
+        "done_reason",
+        "total_duration",
+        "load_duration",
+        "prompt_eval_count",
+        "prompt_eval_duration",
+        "eval_count",
+        "eval_duration",
+        "usage",
+        "system_fingerprint",
+    ]
+    return {key: raw.get(key) for key in keys if key in raw}
+
+
 def convert_messages_for_ollama(messages):
     converted = []
     for message in messages:
@@ -1652,6 +1694,9 @@ def ollama_chat_request(messages, config):
         },
         "keep_alive": f"{settings['keep_alive_minutes']}m",
     }
+    think = settings.get("think", False)
+    if think is not None:
+        payload["think"] = think
     tools = enabled_tools()
     if tools:
         payload["tools"] = tools
@@ -1838,8 +1883,10 @@ def run_agent_steps(user_text, trace_id):
                 {
                     "round": round_number + 1,
                     "content": text,
+                    "thinking": content_to_text(message.get("thinking")),
                     "tool_calls": tool_calls,
                     "finish_reason": choice.get("finish_reason"),
+                    "provider_metadata": provider_response_metadata(completion),
                 },
                 trace_id=trace_id,
             )

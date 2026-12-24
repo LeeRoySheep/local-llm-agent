@@ -83,7 +83,8 @@ The optional debug workflow log records a local JSONL trace for each chat workfl
 - UTC timestamp, sequence number, trace ID, provider, model, and workspace
 - user prompt and current system prompt
 - complete model request snapshots for each round
-- assistant responses and normalized tool calls
+- assistant responses, separate provider thinking output when present, and normalized tool calls
+- provider metadata such as finish/done reason and token or duration counters when supplied
 - tool arguments and complete tool results
 - final replies, tool-round exhaustion, rejections, and errors
 
@@ -317,6 +318,7 @@ Provider references:
 | Eval batch size | LM Studio prompt evaluation batch size |
 | MoE experts | Optional expert count for supported MoE models; `0` means automatic |
 | Ollama keep alive | How long Ollama keeps the model in memory |
+| Ollama thinking | Controls Ollama reasoning output; Off is the default for agent use because some models otherwise leave the visible answer empty |
 | Flash attention | LM Studio flash-attention option |
 | KV cache on GPU | Whether LM Studio keeps the KV cache on GPU |
 | Unload other loaded models | Frees memory before loading the selected model |

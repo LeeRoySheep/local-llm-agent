@@ -61,6 +61,7 @@ const fields = {
   evalBatchSize: document.getElementById('evalBatchSize'),
   numExperts: document.getElementById('numExperts'),
   keepAliveMinutes: document.getElementById('keepAliveMinutes'),
+  thinkMode: document.getElementById('thinkMode'),
   flashAttention: document.getElementById('flashAttention'),
   offloadKv: document.getElementById('offloadKv'),
   unloadOthers: document.getElementById('unloadOthers'),
@@ -521,7 +522,7 @@ const tourSteps = [
     title: 'Load the model',
     open: 'settings',
     target: '#loadModel',
-    body: 'Load or apply the selected model. Resource warnings are advisory, but large models can slow or overload the computer.',
+    body: 'Load or apply the selected model. Resource warnings are advisory, but large models can slow or overload the computer. For Ollama, Off is the recommended thinking mode for agent use because some reasoning models otherwise leave the visible answer empty.',
   },
   {
     title: 'Start chatting',
@@ -680,6 +681,10 @@ function applySettings(settings) {
   fields.evalBatchSize.value = settings.eval_batch_size;
   fields.numExperts.value = settings.num_experts;
   fields.keepAliveMinutes.value = settings.keep_alive_minutes;
+  if (settings.think === null || settings.think === undefined) fields.thinkMode.value = 'model';
+  else if (settings.think === true) fields.thinkMode.value = 'true';
+  else if (settings.think === false) fields.thinkMode.value = 'false';
+  else fields.thinkMode.value = String(settings.think);
   fields.flashAttention.checked = !!settings.flash_attention;
   fields.offloadKv.checked = !!settings.offload_kv_cache_to_gpu;
   fields.unloadOthers.checked = !!settings.unload_others;
@@ -832,6 +837,7 @@ function collectSettings() {
     eval_batch_size: numericField(fields.evalBatchSize, 512),
     num_experts: Number(fields.numExperts.value || 0),
     keep_alive_minutes: numericField(fields.keepAliveMinutes, 30),
+    think: fields.thinkMode.value === 'model' ? null : fields.thinkMode.value === 'true' ? true : fields.thinkMode.value === 'false' ? false : fields.thinkMode.value,
     flash_attention: fields.flashAttention.checked,
     offload_kv_cache_to_gpu: fields.offloadKv.checked,
     unload_others: fields.unloadOthers.checked,

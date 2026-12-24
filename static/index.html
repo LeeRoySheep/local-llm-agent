@@ -194,6 +194,17 @@
           <span>Ollama keep alive (minutes)</span>
           <input id="keepAliveMinutes" type="number" min="1" step="1" value="30">
         </label>
+        <label class="field ollama-only">
+          <span>Ollama thinking</span>
+          <select id="thinkMode">
+            <option value="false" selected>Off (recommended for agents)</option>
+            <option value="model">Model default</option>
+            <option value="true">On</option>
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+          </select>
+        </label>
       </div>
 
       <div class="checkbox-row lmstudio-only">
