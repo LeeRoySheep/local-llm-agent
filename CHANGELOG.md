@@ -4,9 +4,15 @@ All notable project changes are documented here. The format is based on [Keep a 
 
 ## [Unreleased]
 
+### Added
+
+- Ollama thinking-mode setting with agent-safe off default and support for model-default, boolean, and named thinking levels
+- Provider thinking output and token/duration metadata in opt-in workflow traces
+
 ### Fixed
 
 - Added a deterministic Xcode toolchain preflight for iOS/macOS/Xcode requests and strengthened the agent instruction to verify local tools before giving installation advice
+- The system prompt now requires truncation-aware follow-up instead of guessing missing file or command output
 
 ## [0.6.0] - 2026-12-22
 
