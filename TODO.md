@@ -17,12 +17,13 @@ This file is the handoff list for continuing Local LLM Agent after a break. It d
 - Public repository: <https://github.com/LeeRoySheep/local-llm-agent>
 - Repository description/topics, issue templates, pull-request checklist, and tag-driven release workflow exist
 - `v0.6.0` is published as the latest GitHub release with macOS, iOS Simulator, and checksum assets
+- The `v0.6.0` tag-driven release workflow completed successfully
+- `main` branch protection requires pull requests, successful `macos` verification, resolved conversations, and applies to administrators; force pushes and branch deletion are disabled
 
 ## Immediate next steps
 
-1. Monitor the first queued `v0.6.0` release-workflow run; GitHub-hosted macOS arm64 runner capacity can delay acquisition even though the main verification workflow has passed.
-2. Decide whether branch protection/rules should be enabled for `main`; none are configured yet because the maintainer currently pushes directly as a solo project.
-3. Confirm the public repository display is correct after the first release.
+1. Confirm the public repository display and release download experience from a clean machine or browser profile.
+2. For future versions, update `VERSION` and `CHANGELOG.md`, merge through a protected pull request, push the matching `v*` tag, and monitor the release workflow.
 
 ## Open-source license work
 
