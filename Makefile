@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Local LLM Agent contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-.PHONY: run test check app dmg ios ios-sim install install-system clean
+.PHONY: run test check app dmg ios ios-zip ios-sim install install-system clean
 
 run:
 	python3 app.py
@@ -15,6 +15,7 @@ check: test
 	bash -n scripts/build_dmg.sh
 	bash -n scripts/install_mac_app.sh
 	bash -n scripts/build_ios_app.sh
+	bash -n scripts/package_ios_simulator.sh
 	bash -n scripts/run_ios_simulator.sh
 	swiftc -O -o /tmp/local-llm-agent-test macos/main.swift
 
@@ -26,6 +27,9 @@ dmg:
 
 ios:
 	./scripts/build_ios_app.sh
+
+ios-zip:
+	./scripts/package_ios_simulator.sh
 
 ios-sim:
 	./scripts/run_ios_simulator.sh

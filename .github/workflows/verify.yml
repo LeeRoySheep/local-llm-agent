@@ -29,6 +29,9 @@ jobs:
           bash -n scripts/build_mac_app.sh
           bash -n scripts/build_dmg.sh
           bash -n scripts/install_mac_app.sh
+          bash -n scripts/build_ios_app.sh
+          bash -n scripts/package_ios_simulator.sh
+          bash -n scripts/run_ios_simulator.sh
 
       - name: Compile native macOS wrapper
         run: swiftc -O -o /tmp/local-llm-agent-test macos/main.swift
@@ -36,8 +39,8 @@ jobs:
       - name: Build macOS app and disk image
         run: ./scripts/build_dmg.sh
 
-      - name: Build iOS simulator app
-        run: ./scripts/build_ios_app.sh
+      - name: Build and package iOS simulator app
+        run: ./scripts/package_ios_simulator.sh
 
       - name: Verify app bundle structure
         run: |
@@ -46,9 +49,26 @@ jobs:
           test -f "dist/Local LLM Agent.app/Contents/Info.plist"
           test -f "dist/Local LLM Agent.app/Contents/Resources/app/static/favicon.svg"
           test -f "dist/LocalLLMAgent-$(tr -d '[:space:]' < VERSION).dmg"
+          test -f "dist/LocalLLMAgent-$(tr -d '[:space:]' < VERSION).dmg.sha256"
           test -x "dist/Local LLM Agent iOS.app/Local LLM Agent"
           test -f "dist/Local LLM Agent iOS.app/Info.plist"
+          test -f "dist/LocalLLMAgent-iOS-Simulator-$(tr -d '[:space:]' < VERSION).zip"
+          test -f "dist/LocalLLMAgent-iOS-Simulator-$(tr -d '[:space:]' < VERSION).zip.sha256"
           test ! -e "dist/Local LLM Agent.app/Contents/Resources/app/.env"
           test ! -e "dist/Local LLM Agent.app/Contents/Resources/app/.agent_state.json"
           test ! -e "dist/Local LLM Agent.app/Contents/Resources/app/.agent_auth.json"
           test ! -e "dist/Local LLM Agent.app/Contents/Resources/app/.agent_workflow.jsonl"
+
+      - name: Verify iOS archive contents
+        run: |
+          python3 - "dist/LocalLLMAgent-iOS-Simulator-$(tr -d '[:space:]' < VERSION).zip" <<'PY'
+          import sys
+          import zipfile
+
+          with zipfile.ZipFile(sys.argv[1]) as archive:
+              names = archive.namelist()
+          bad = [name for name in names if name.startswith('__MACOSX/') or '/._' in name or name.startswith('._')]
+          assert not bad, f'AppleDouble/resource-fork entries found: {bad}'
+          assert any(name.endswith('.app/Info.plist') for name in names), 'missing Info.plist'
+          assert any(name.endswith('.app/Local LLM Agent') for name in names), 'missing executable'
+          PY

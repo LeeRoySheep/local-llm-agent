@@ -31,6 +31,7 @@ bash -n scripts/build_mac_app.sh
 bash -n scripts/build_dmg.sh
 bash -n scripts/install_mac_app.sh
 bash -n scripts/build_ios_app.sh
+bash -n scripts/package_ios_simulator.sh
 bash -n scripts/run_ios_simulator.sh
 ```
 
@@ -50,6 +51,8 @@ If you change the iOS companion app, regenerate the Xcode project when `ios/proj
 (cd ios && xcodegen generate --spec project.yml)
 ./scripts/build_ios_app.sh
 ```
+
+For release artifacts, use `./scripts/package_ios_simulator.sh` and inspect both the zip and its SHA-256 checksum.
 
 The generated `ios/LocalLLMAgentMobile.xcodeproj` is committed so XcodeGen is optional for normal builds.
 

@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Feature request
+description: Suggest an improvement or new capability
+title: '[Feature]: '
+labels: ['enhancement']
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Explain the workflow or limitation first, before prescribing a specific implementation.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior you would like. Mention whether it should affect the desktop backend, web UI, macOS shell, iOS companion, or release tooling.
+    validations:
+      required: true
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Project-constraint impact
+      description: Does the proposal preserve the local-only, no-ads, no-analytics, no-paid-gates, no-default-authentication, and broad-local-authority model? If not, explain the tradeoff.
+    validations:
+      required: false

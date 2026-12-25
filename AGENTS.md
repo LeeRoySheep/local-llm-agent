@@ -39,7 +39,7 @@ The app may read configuration from the repository during source runs and from `
 - Frontend: `static/index.html`, `static/app.js`, `static/style.css`
 - macOS native wrapper: `macos/main.swift`
 - iOS companion app: `ios/LocalLLMAgentMobile/` and `ios/project.yml`
-- Build scripts: `scripts/build_mac_app.sh`, `scripts/build_dmg.sh`, `scripts/install_mac_app.sh`, `scripts/build_ios_app.sh`, `scripts/run_ios_simulator.sh`
+- Build scripts: `scripts/build_mac_app.sh`, `scripts/build_dmg.sh`, `scripts/install_mac_app.sh`, `scripts/build_ios_app.sh`, `scripts/package_ios_simulator.sh`, `scripts/run_ios_simulator.sh`
 - Tests: `tests/test_app.py`
 - Roadmap/handoff list: `TODO.md`
 - Source-run default agent workspace: `workspace/` (ignored by git)
@@ -65,6 +65,7 @@ bash -n scripts/build_mac_app.sh
 bash -n scripts/build_dmg.sh
 bash -n scripts/install_mac_app.sh
 bash -n scripts/build_ios_app.sh
+bash -n scripts/package_ios_simulator.sh
 bash -n scripts/run_ios_simulator.sh
 swiftc -O -o /tmp/local-llm-agent-test macos/main.swift
 ```
@@ -79,6 +80,7 @@ For the iOS Simulator companion app:
 
 ```bash
 ./scripts/build_ios_app.sh
+./scripts/package_ios_simulator.sh
 ./scripts/run_ios_simulator.sh
 ```
 

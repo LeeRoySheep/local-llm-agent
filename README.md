@@ -153,6 +153,7 @@ This creates:
 
 ```text
 dist/LocalLLMAgent-<version>.dmg
+dist/LocalLLMAgent-<version>.dmg.sha256
 ```
 
 The app is unsigned and unnotarized, which is normal for a locally built open-source project. Locally built copies normally open directly; downloaded unsigned copies may require right-click → **Open** depending on the recipient's Gatekeeper settings.
@@ -171,6 +172,19 @@ This creates:
 
 ```text
 dist/Local LLM Agent iOS.app
+```
+
+Build the release-style Simulator zip and checksum:
+
+```bash
+./scripts/package_ios_simulator.sh
+```
+
+This creates:
+
+```text
+dist/LocalLLMAgent-iOS-Simulator-<version>.zip
+dist/LocalLLMAgent-iOS-Simulator-<version>.zip.sha256
 ```
 
 Build and launch it in the default iPad Pro 11-inch simulator:
@@ -345,6 +359,7 @@ bash -n scripts/build_mac_app.sh
 bash -n scripts/build_dmg.sh
 bash -n scripts/install_mac_app.sh
 bash -n scripts/build_ios_app.sh
+bash -n scripts/package_ios_simulator.sh
 bash -n scripts/run_ios_simulator.sh
 ```
 
@@ -358,6 +373,12 @@ Build the iOS Simulator app:
 
 ```bash
 make ios
+```
+
+Build the zipped iOS Simulator artifact and checksum:
+
+```bash
+make ios-zip
 ```
 
 Project layout:

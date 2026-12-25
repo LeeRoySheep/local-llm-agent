@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Bug report
+description: Report a reproducible problem with Local LLM Agent
+title: '[Bug]: '
+labels: ['bug']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a problem. Please do not paste API tokens, password hashes, private file contents, or complete unreviewed workflow traces.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected instead.
+      placeholder: The agent repeated the same instruction instead of using a tool...
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Include the model, provider, capability preset, and prompt or actions that triggered the problem.
+      placeholder: |
+        1. Provider/model:
+        2. Capability preset:
+        3. Steps:
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or trace excerpts
+      description: Paste only relevant excerpts. Debug workflow traces may contain prompts, paths, command output, or secrets; review and redact them first.
+      render: text
+    validations:
+      required: false
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: macOS/iOS version, hardware, app version, Python version, and provider versions if relevant.
+      placeholder: Local LLM Agent 0.6.0, macOS 26, Apple M4 16 GB, Ollama ...
+    validations:
+      required: false

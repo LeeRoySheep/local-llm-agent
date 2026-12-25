@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+blank_issues_enabled: true
+contact_links:
+  - name: Security policy
+    url: https://github.com/LeeRoySheep/local-llm-agent/security/policy
+    about: Review the security policy before reporting sensitive security issues.

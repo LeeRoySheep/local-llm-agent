@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Check tag matches VERSION
+        run: |
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          echo "Tag: ${GITHUB_REF_NAME}; VERSION: ${VERSION}"
+          test "${GITHUB_REF_NAME}" = "v${VERSION}"
+
+      - name: Run project checks
+        run: make check
+
+      - name: Build release artifacts
+        run: |
+          ./scripts/build_dmg.sh
+          ./scripts/package_ios_simulator.sh
+
+      - name: Verify release artifacts
+        run: |
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          test -f "dist/LocalLLMAgent-${VERSION}.dmg"
+          test -f "dist/LocalLLMAgent-${VERSION}.dmg.sha256"
+          test -f "dist/LocalLLMAgent-iOS-Simulator-${VERSION}.zip"
+          test -f "dist/LocalLLMAgent-iOS-Simulator-${VERSION}.zip.sha256"
+          test ! -e "dist/Local LLM Agent.app/Contents/Resources/app/.env"
+          test ! -e "dist/Local LLM Agent.app/Contents/Resources/app/.agent_state.json"
+          test ! -e "dist/Local LLM Agent.app/Contents/Resources/app/.agent_auth.json"
+          test ! -e "dist/Local LLM Agent.app/Contents/Resources/app/.agent_workflow.jsonl"
+          python3 - "dist/LocalLLMAgent-iOS-Simulator-${VERSION}.zip" <<'PY'
+          import sys
+          import zipfile
+
+          with zipfile.ZipFile(sys.argv[1]) as archive:
+              names = archive.namelist()
+          bad = [name for name in names if name.startswith('__MACOSX/') or '/._' in name or name.startswith('._')]
+          assert not bad, f'AppleDouble/resource-fork entries found: {bad}'
+          assert any(name.endswith('.app/Info.plist') for name in names), 'missing Info.plist'
+          assert any(name.endswith('.app/Local LLM Agent') for name in names), 'missing executable'
+          PY
+
+      - name: Generate release notes
+        run: |
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          python3 - "$VERSION" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          version = sys.argv[1]
+          changelog = Path('CHANGELOG.md').read_text(encoding='utf-8')
+          pattern = r'^## \[' + re.escape(version) + r'\][^\n]*\n(.*?)(?=^## \[|\Z)'
+          match = re.search(pattern, changelog, re.MULTILINE | re.DOTALL)
+          if not match:
+              raise SystemExit(f'CHANGELOG.md has no section for version {version}')
+          section = match.group(1).strip()
+          notes = (
+              f'## Local LLM Agent {version}\n\n'
+              f'{section}\n\n'
+              '## Downloads\n\n'
+              f'- `LocalLLMAgent-{version}.dmg` — macOS desktop app\n'
+              f'- `LocalLLMAgent-iOS-Simulator-{version}.zip` — iOS Simulator companion app\n'
+              '- Matching `.sha256` checksum files are attached for both artifacts.\n\n'
+              '## Installation notes\n\n'
+              'The macOS app is unsigned and unnotarized. If Gatekeeper blocks a downloaded copy, right-click the app and choose **Open**. '
+              'The iOS artifact is a Simulator build, not an App Store or physical-device build. See `README.md` for setup and model requirements.\n'
+          )
+          Path('release-notes.md').write_text(notes, encoding='utf-8')
+          PY
+          cat release-notes.md
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          gh release create "${GITHUB_REF_NAME}" \
+            "dist/LocalLLMAgent-${VERSION}.dmg" \
+            "dist/LocalLLMAgent-${VERSION}.dmg.sha256" \
+            "dist/LocalLLMAgent-iOS-Simulator-${VERSION}.zip" \
+            "dist/LocalLLMAgent-iOS-Simulator-${VERSION}.zip.sha256" \
+            --title "Local LLM Agent ${VERSION}" \
+            --notes-file release-notes.md \
+            --verify-tag

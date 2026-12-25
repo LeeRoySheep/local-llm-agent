@@ -34,4 +34,8 @@ if ! DISKUTIL_OUTPUT="$(diskutil image create from \
 fi
 
 echo "Built $DMG_PATH"
-shasum -a 256 "$DMG_PATH"
+(
+  cd "$ROOT_DIR/dist"
+  shasum -a 256 "$(basename "$DMG_PATH")" > "$(basename "$DMG_PATH").sha256"
+)
+cat "$DMG_PATH.sha256"

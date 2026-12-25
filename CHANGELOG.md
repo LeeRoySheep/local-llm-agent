@@ -15,6 +15,9 @@ All notable project changes are documented here. The format is based on [Keep a 
 - Adaptive context-length mode (`0`) that chooses smaller default windows for memory-heavy models while allowing positive manual overrides; existing states using the former 65536 default migrate to adaptive
 - Reasoning/thinking setting with agent-safe off default and provider-specific controls for Ollama and LM Studio
 - Provider reasoning output and token/duration metadata in opt-in workflow traces
+- Tag-driven GitHub release workflow that builds, verifies, checksums, and publishes macOS and iOS Simulator artifacts
+- GitHub issue templates and a pull-request checklist for open-source contributions
+- SHA-256 checksum generation for release artifacts, including an AppleDouble-free iOS Simulator zip
 
 ### Fixed
 
@@ -24,6 +27,12 @@ All notable project changes are documented here. The format is based on [Keep a 
 - Added a web UI favicon so browsers no longer log a missing-favicon error
 - Added a deterministic Xcode toolchain preflight for iOS/macOS/Xcode requests and strengthened the agent instruction to verify local tools before giving installation advice
 - The system prompt now requires truncation-aware follow-up instead of guessing missing file or command output
+
+### Validation notes
+
+- On a 16 GB Apple M4 Mac, `gemma4:12b` was the best-quality tested local coding agent, `qwen3.5:4b` was the best lightweight default, and LM Studio `qwen/qwen3.5-9b` was the best middleweight alternative
+- Reasoning/thinking off is the recommended agent mode because otherwise some providers can consume the output budget in hidden reasoning and return a blank visible reply
+- Adaptive context mode (`0`) is the recommended default; use a positive fixed context only when the selected model and available memory justify it
 
 ## [0.5.0] - 2026-12-22
 
