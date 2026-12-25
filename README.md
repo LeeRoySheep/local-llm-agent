@@ -2,6 +2,9 @@
 
 **A free, open-source, local-first agent app for tool-ready local models.**
 
+[![verify](https://github.com/LeeRoySheep/local-llm-agent/actions/workflows/verify.yml/badge.svg)](https://github.com/LeeRoySheep/local-llm-agent/actions/workflows/verify.yml)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+
 **Repository:** <https://github.com/LeeRoySheep/local-llm-agent>
 
 Local LLM Agent connects a native macOS window, an iOS companion shell, and a browser-based chat interface to models running in LM Studio or Ollama. It can scan local model providers, switch models, adjust load settings, render Markdown, import compatible Hugging Face GGUF files into LM Studio, and give the model powerful local tools.
@@ -104,6 +107,29 @@ The About tab also links to the public repository, GPL license policy, and an op
 - Optional: GGUF files in the Hugging Face cache
 
 No Python packages need to be installed.
+
+## Download a release
+
+Release artifacts are published on the [GitHub Releases page](https://github.com/LeeRoySheep/local-llm-agent/releases).
+
+For macOS, download both the DMG and its `.sha256` file into the same folder, verify the checksum, then open the DMG and drag **Local LLM Agent** into Applications:
+
+```bash
+shasum -a 256 -c LocalLLMAgent-<version>.dmg.sha256
+```
+
+The macOS app is unsigned and unnotarized. If Gatekeeper blocks a downloaded copy, right-click the app and choose **Open**.
+
+The iOS artifact is a Simulator build, not an App Store or physical-device build. On a Mac with Xcode and a booted iOS Simulator, verify it and install it with:
+
+```bash
+shasum -a 256 -c LocalLLMAgent-iOS-Simulator-<version>.zip.sha256
+unzip LocalLLMAgent-iOS-Simulator-<version>.zip
+xcrun simctl install booted "Local LLM Agent iOS.app"
+xcrun simctl launch booted dev.localllmagent.mobile
+```
+
+The iOS companion still requires the Mac backend. By default that backend stays bound to `127.0.0.1`, which is suitable for the Simulator on the same Mac.
 
 ## Quick start from source
 

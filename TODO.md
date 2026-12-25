@@ -15,12 +15,13 @@ This file is the handoff list for continuing Local LLM Agent after a break. It d
 - License file exists: GPL-3.0-or-later
 - Project is local-only and has no ads, analytics, tracking, paid gates, or remote service dependency
 - Public repository: <https://github.com/LeeRoySheep/local-llm-agent>
+- Repository description/topics, issue templates, pull-request checklist, and tag-driven release workflow exist
 
 ## Immediate next steps
 
-1. Create a GitHub release for `v0.6.0` and attach the rebuilt macOS DMG plus its SHA-256 checksum.
-2. Add repository metadata: description, topics, homepage if desired, issue templates, and a release workflow.
-3. Confirm the public repository display is correct and branch protection/rules are configured as desired.
+1. Publish the first tag-driven `v0.6.0` GitHub release and confirm that the workflow attaches the macOS DMG, iOS Simulator zip, and checksums.
+2. Decide whether branch protection/rules should be enabled for `main`; none are configured yet because the maintainer currently pushes directly as a solo project.
+3. Confirm the public repository display is correct after the first release.
 
 ## Open-source license work
 
