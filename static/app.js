@@ -1013,6 +1013,7 @@ loadModelButton.addEventListener('click', async () => {
     });
     const warningText = (result.warnings || []).map((warning) => warning.level.toUpperCase() + ': ' + warning.text).join('\n');
     loadStatus.textContent = 'Loaded ' + result.provider + ' / ' + result.model +
+      (result.context_auto ? '\nAdaptive context: ' + result.effective_context_length + ' tokens' : '\nContext: ' + result.effective_context_length + ' tokens') +
       (result.unloaded && result.unloaded.length ? '\nUnloaded: ' + result.unloaded.join(', ') : '') +
       (result.conversation_reset ? '\nChat history was reset for the new model.' : '') +
       (warningText ? '\n' + warningText : '\nNo resource warnings.');
