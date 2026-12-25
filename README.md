@@ -260,6 +260,7 @@ LM_STUDIO_URL=http://127.0.0.1:1234/v1
 OLLAMA_URL=http://127.0.0.1:11434
 AGENT_HOST=127.0.0.1
 AGENT_PORT=8765
+CONTEXT_LENGTH=0
 MAX_TOKENS=2048
 TEMPERATURE=0.2
 ```
@@ -311,7 +312,7 @@ Provider references:
 
 | Setting | Meaning |
 |---|---|
-| Context tokens | Context/window size requested when loading the model |
+| Context tokens | Context/window size requested when loading the model; `0` means adaptive by model size |
 | Max output tokens | Maximum tokens generated for one response |
 | Temperature | Generation randomness |
 | Parallel predictions | LM Studio concurrent prediction slots |
@@ -322,6 +323,8 @@ Provider references:
 | Flash attention | LM Studio flash-attention option |
 | KV cache on GPU | Whether LM Studio keeps the KV cache on GPU |
 | Unload other loaded models | Frees memory before loading the selected model |
+
+Adaptive context uses larger windows for small models and smaller windows for memory-heavy models: up to 2.5 GiB → 65536 tokens, up to 5 GiB → 32768, up to 8.5 GiB → 16384, and larger models → 8192, capped by the advertised model maximum. Enter a positive value to override it manually. For difficult multi-file programming on a 16 GB machine, 32768 is a practical manual upper-middle setting for small models; 16384 is safer for 9B/12B-class models.
 
 Resource warnings are intentionally **advisory, not walls**. Even a red danger warning does not prevent loading.
 

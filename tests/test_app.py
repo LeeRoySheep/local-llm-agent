@@ -24,6 +24,24 @@ class SettingsTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     app.positive_int(value, "example")
 
+    def test_adaptive_context_length_uses_model_size_tiers(self):
+        gib = 1024**3
+        self.assertEqual(app.recommended_context_length({"size_bytes": 1 * gib}), 65536)
+        self.assertEqual(app.recommended_context_length({"size_bytes": 4 * gib}), 32768)
+        self.assertEqual(app.recommended_context_length({"size_bytes": 6 * gib}), 16384)
+        self.assertEqual(app.recommended_context_length({"size_bytes": 12 * gib}), 8192)
+        self.assertEqual(
+            app.recommended_context_length({"size_bytes": 4 * gib, "max_context_length": 8192}),
+            8192,
+        )
+
+    def test_auto_context_length_resolves_but_manual_value_wins(self):
+        small_model = {"size_bytes": 4 * 1024**3}
+        self.assertEqual(app.resolve_context_length({"context_length": 0}, small_model), 32768)
+        self.assertEqual(app.resolve_context_length({"context_length": 8192}, small_model), 8192)
+        with self.assertRaises(ValueError):
+            app.resolve_context_length({"context_length": -1}, small_model)
+
     def test_clean_settings_normalizes_types(self):
         cleaned = app.clean_settings(
             {
@@ -44,6 +62,25 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(cleaned["temperature"], 0.4)
         self.assertEqual(cleaned["num_experts"], 0)
         self.assertFalse(cleaned["offload_kv_cache_to_gpu"])
+
+    def test_clean_settings_accepts_zero_as_adaptive_context(self):
+        self.assertEqual(app.clean_settings({"context_length": "0"})["context_length"], 0)
+        with self.assertRaises(ValueError):
+            app.clean_settings({"context_length": -1})
+
+    def test_legacy_default_context_migrates_to_adaptive(self):
+        original_state_path = app.STATE_PATH
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                app.STATE_PATH = Path(directory) / "state.json"
+                app.STATE_PATH.write_text(
+                    json.dumps({"provider": "ollama", "model": "qwen3.5:4b", "settings": {"context_length": 65536}}),
+                    encoding="utf-8",
+                )
+                loaded = app.load_active_config()
+                self.assertEqual(loaded["settings"]["context_length"], app.DEFAULT_SETTINGS["context_length"])
+        finally:
+            app.STATE_PATH = original_state_path
 
     def test_clean_settings_normalizes_think_values(self):
         self.assertFalse(app.clean_settings({"think": "off"})["think"])
@@ -170,6 +207,29 @@ class ParserTests(unittest.TestCase):
 
 
 class WorkspaceTests(unittest.TestCase):
+    def test_set_active_config_returns_persisted_config(self):
+        original_config = app.get_active_config()
+        original_state_path = app.STATE_PATH
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                app.STATE_PATH = Path(directory) / "state.json"
+                settings = copy.deepcopy(app.DEFAULT_SETTINGS)
+                settings["context_length"] = 0
+                returned = app.set_active_config("ollama", "qwen3.5:4b", settings)
+                self.assertEqual(returned["provider"], "ollama")
+                self.assertEqual(returned["model"], "qwen3.5:4b")
+                self.assertEqual(returned["settings"]["context_length"], 0)
+                saved = json.loads(app.STATE_PATH.read_text(encoding="utf-8"))
+                self.assertEqual(saved["model"], "qwen3.5:4b")
+        finally:
+            app.STATE_PATH = original_state_path
+            app.set_active_config(
+                original_config["provider"],
+                original_config["model"],
+                original_config["settings"],
+            )
+            app.set_workspace(original_config.get("workspace") or app.DEFAULT_WORKSPACE)
+
     def use_temporary_workspace(self, directory):
         original_config = app.get_active_config()
         original_state_path = app.STATE_PATH

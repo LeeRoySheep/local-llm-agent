@@ -6,6 +6,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Local LLM Agent</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -167,8 +168,8 @@
 
       <div class="settings-grid">
         <label class="field">
-          <span>Context tokens</span>
-          <input id="contextLength" type="number" min="1" step="1" value="65536">
+          <span>Context tokens (0 = adaptive)</span>
+          <input id="contextLength" type="number" min="0" step="1" value="0">
         </label>
         <label class="field">
           <span>Max output tokens</span>

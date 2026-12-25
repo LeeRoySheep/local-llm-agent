@@ -94,6 +94,7 @@ Verify that app bundles do not contain secrets before publishing artifacts.
 - Capability settings are per-conversation runtime state and are not sandbox enforcement.
 - Relative file paths, downloads, and shell working directories default to the configured workspace. The workspace is an organizational default, not a security boundary; absolute paths remain available.
 - Debug workflow tracing is opt-in and writes local `.agent_workflow.jsonl` entries containing prompts, model snapshots, tool data, timestamps, sequences, and trace IDs; do not commit or share logs without review.
+- Context length `0` is adaptive-by-model-size and resolves at load/request time; positive values are intentional manual overrides.
 - LM Studio uses the OpenAI-compatible API plus LM Studio-specific model management endpoints.
 - Ollama support uses local Ollama APIs and is optional.
 

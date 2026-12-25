@@ -93,8 +93,11 @@ SYSTEM_PROMPT = os.getenv(
     "Use Markdown formatting when it makes answers easier to read.",
 )
 
+LEGACY_DEFAULT_CONTEXT_LENGTH = 65536
+AUTO_CONTEXT_LENGTH = 0
+
 DEFAULT_SETTINGS = {
-    "context_length": 65536,
+    "context_length": int(os.getenv("CONTEXT_LENGTH", str(AUTO_CONTEXT_LENGTH))),
     "max_tokens": int(os.getenv("MAX_TOKENS", "2048")),
     "temperature": float(os.getenv("TEMPERATURE", "0.2")),
     "parallel": 1,
@@ -149,6 +152,8 @@ def load_active_config():
                     config["model"] = saved["model"]
                 if isinstance(saved.get("settings"), dict):
                     config["settings"].update(saved["settings"])
+                    if config["settings"].get("context_length") == LEGACY_DEFAULT_CONTEXT_LENGTH:
+                        config["settings"]["context_length"] = DEFAULT_SETTINGS["context_length"]
                 if isinstance(saved.get("agent_capabilities"), dict):
                     for group, enabled in saved["agent_capabilities"].items():
                         if group in config["agent_capabilities"]:
@@ -186,6 +191,7 @@ def set_active_config(provider, model, settings):
             "debug_logging": previous_debug_logging,
         }
         STATE_PATH.write_text(json.dumps(active_config, indent=2), encoding="utf-8")
+        return copy.deepcopy(active_config)
 
 
 def set_workspace(path):
@@ -394,6 +400,103 @@ def format_bytes(value):
     return f"{value:.1f} TB"
 
 
+def normalized_context_metadata(model):
+    model = model or {}
+    size = model.get("size_bytes") or model.get("size") or 0
+    max_context = model.get("max_context_length") or model.get("context_length") or 0
+    try:
+        size = int(size)
+    except (TypeError, ValueError):
+        size = 0
+    try:
+        max_context = int(max_context)
+    except (TypeError, ValueError):
+        max_context = 0
+    return {"size_bytes": size, "max_context_length": max_context}
+
+
+def recommended_context_length(model):
+    metadata = normalized_context_metadata(model)
+    size = metadata["size_bytes"]
+    if size <= 0:
+        recommended = 16384
+    elif size <= int(2.5 * 1024**3):
+        recommended = 65536
+    elif size <= 5 * 1024**3:
+        recommended = 32768
+    elif size <= int(8.5 * 1024**3):
+        recommended = 16384
+    else:
+        recommended = 8192
+    max_context = metadata["max_context_length"]
+    if max_context:
+        recommended = min(recommended, max_context)
+    return recommended
+
+
+model_context_cache = {}
+model_context_cache_lock = threading.Lock()
+
+
+def remember_model_context_metadata(provider, model_key, metadata):
+    if not provider or not model_key:
+        return
+    normalized = normalized_context_metadata(metadata)
+    with model_context_cache_lock:
+        model_context_cache[(provider, model_key)] = normalized
+
+
+def lookup_model_context_metadata(provider, model_key):
+    cache_key = (provider, model_key)
+    with model_context_cache_lock:
+        cached = model_context_cache.get(cache_key)
+    if cached is not None:
+        return copy.deepcopy(cached)
+
+    metadata = {}
+    try:
+        if provider == "ollama":
+            tags = ollama_api("/api/tags", timeout=5)
+            selected = next((item for item in tags.get("models", []) if (item.get("name") or item.get("model")) == model_key), None)
+            show = ollama_api("/api/show", method="POST", payload={"model": model_key}, timeout=8)
+            metadata = {
+                "size_bytes": (selected or {}).get("size"),
+                "max_context_length": ollama_context_length(show),
+            }
+        elif provider == "lmstudio":
+            data = lmstudio_api("/api/v1/models", timeout=8)
+            selected = next((item for item in data.get("models", []) if item.get("key") == model_key), None) or {}
+            metadata = {
+                "size_bytes": selected.get("size_bytes"),
+                "max_context_length": selected.get("max_context_length"),
+            }
+    except Exception:
+        metadata = {}
+    remember_model_context_metadata(provider, model_key, metadata)
+    with model_context_cache_lock:
+        return copy.deepcopy(model_context_cache.get(cache_key) or {"size_bytes": 0, "max_context_length": 0})
+
+
+def context_length_is_auto(value):
+    try:
+        return int(value or 0) == AUTO_CONTEXT_LENGTH
+    except (TypeError, ValueError):
+        return False
+
+
+def resolve_context_length(settings, model=None, provider=None, model_key=None):
+    try:
+        requested = int(settings.get("context_length") or 0)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("context_length must be an integer") from exc
+    if requested < 0:
+        raise ValueError("context_length must be zero or a positive integer")
+    if requested:
+        return requested
+    metadata = model if model is not None else lookup_model_context_metadata(provider, model_key)
+    return recommended_context_length(metadata)
+
+
 def scan_lmstudio():
     provider = {
         "id": "lmstudio",
@@ -417,6 +520,7 @@ def scan_lmstudio():
                 continue
             loaded_instances = item.get("loaded_instances") or []
             loaded_config = (loaded_instances[0].get("config") or {}) if loaded_instances else {}
+            remember_model_context_metadata("lmstudio", item.get("key"), item)
             provider["models"].append(
                 {
                     "provider": "lmstudio",
@@ -429,6 +533,7 @@ def scan_lmstudio():
                     "format": item.get("format"),
                     "quantization": (item.get("quantization") or {}).get("name"),
                     "max_context_length": item.get("max_context_length"),
+                    "recommended_context_length": recommended_context_length(item),
                     "tool_ready": True,
                     "loaded": bool(loaded_instances),
                     "loaded_instances": loaded_instances,
@@ -491,6 +596,9 @@ def scan_ollama():
                 return None
             details = show.get("details") or item.get("details") or {}
             running_info = running.get(name) or running.get(item.get("model")) or {}
+            max_context = ollama_context_length(show)
+            context_metadata = {"size_bytes": item.get("size"), "max_context_length": max_context}
+            remember_model_context_metadata("ollama", name, context_metadata)
             return {
                 "provider": "ollama",
                 "key": name,
@@ -501,7 +609,8 @@ def scan_ollama():
                 "architecture": details.get("family"),
                 "format": details.get("format"),
                 "quantization": details.get("quantization_level"),
-                "max_context_length": ollama_context_length(show),
+                "max_context_length": max_context,
+                "recommended_context_length": recommended_context_length(context_metadata),
                 "tool_ready": True,
                 "loaded": bool(running_info),
                 "loaded_instances": [running_info] if running_info else [],
@@ -653,6 +762,16 @@ def optional_positive_int(value, name):
     return positive_int(value, name)
 
 
+def nonnegative_int(value, name):
+    try:
+        number = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be an integer") from exc
+    if number < 0:
+        raise ValueError(f"{name} must be at least 0")
+    return number
+
+
 def clean_settings(raw=None):
     settings = copy.deepcopy(DEFAULT_SETTINGS)
     current = get_active_config().get("settings") or {}
@@ -660,7 +779,8 @@ def clean_settings(raw=None):
     if raw:
         settings.update(raw)
     cleaned = copy.deepcopy(settings)
-    for key in ["context_length", "max_tokens", "parallel", "eval_batch_size", "keep_alive_minutes"]:
+    cleaned["context_length"] = nonnegative_int(cleaned.get("context_length"), "context_length")
+    for key in ["max_tokens", "parallel", "eval_batch_size", "keep_alive_minutes"]:
         cleaned[key] = positive_int(cleaned.get(key), key)
     cleaned["num_experts"] = optional_positive_int(cleaned.get("num_experts"), "num_experts")
     try:
@@ -692,13 +812,17 @@ def clean_settings(raw=None):
 
 
 def estimate_memory(model, settings, provider):
-    size = int(model.get("size_bytes") or 0)
-    context_length = positive_int(settings.get("context_length"), "context_length")
+    metadata = normalized_context_metadata(model)
+    size = metadata["size_bytes"]
+    context_length = resolve_context_length(settings, metadata)
     parallel = positive_int(settings.get("parallel"), "parallel") if provider == "lmstudio" else 1
     kv_cache_estimate = context_length * parallel * 32768
     overhead = 1024 ** 3
     return {
         "model_size_bytes": size,
+        "requested_context_length": int(settings.get("context_length") or 0),
+        "effective_context_length": context_length,
+        "context_auto": context_length_is_auto(settings.get("context_length")),
         "kv_cache_estimate_bytes": kv_cache_estimate,
         "overhead_estimate_bytes": overhead,
         "total_estimate_bytes": size + kv_cache_estimate + overhead,
@@ -736,14 +860,15 @@ def resource_warnings(model, settings, provider):
             }
         )
     max_context = model.get("max_context_length")
-    if max_context and settings.get("context_length") > max_context:
+    effective_context_length = estimate["effective_context_length"]
+    if max_context and effective_context_length > max_context:
         warnings.append(
             {
                 "level": "warning",
-                "text": f"Context length {settings.get('context_length')} exceeds the advertised maximum {max_context}; the provider may reject or clamp it.",
+                "text": f"Context length {effective_context_length} exceeds the advertised maximum {max_context}; the provider may reject or clamp it.",
             }
         )
-    if settings.get("max_tokens") > settings.get("context_length"):
+    if settings.get("max_tokens") > effective_context_length:
         warnings.append(
             {
                 "level": "warning",
@@ -1706,12 +1831,13 @@ def lmstudio_chat_request(messages, config):
 
 def ollama_chat_request(messages, config):
     settings = config["settings"]
+    context_length = resolve_context_length(settings, provider="ollama", model_key=config["model"])
     payload = {
         "model": config["model"],
         "messages": convert_messages_for_ollama(messages),
         "stream": False,
         "options": {
-            "num_ctx": settings["context_length"],
+            "num_ctx": context_length,
             "temperature": settings["temperature"],
             "num_predict": settings["max_tokens"],
         },
@@ -2052,14 +2178,13 @@ def load_lmstudio_model(model_key, settings):
     if not model_is_tool_ready_lmstudio(selected):
         raise RuntimeError(f"LM Studio model is not marked tool-use ready: {model_key}")
 
-    resource_info = resource_warnings(
-        {
-            "size_bytes": selected.get("size_bytes"),
-            "max_context_length": selected.get("max_context_length"),
-        },
-        settings,
-        "lmstudio",
-    )
+    context_metadata = {
+        "size_bytes": selected.get("size_bytes"),
+        "max_context_length": selected.get("max_context_length"),
+    }
+    remember_model_context_metadata("lmstudio", model_key, context_metadata)
+    effective_context_length = resolve_context_length(settings, context_metadata)
+    resource_info = resource_warnings(context_metadata, settings, "lmstudio")
 
     unloaded = []
     unload_errors = []
@@ -2084,7 +2209,7 @@ def load_lmstudio_model(model_key, settings):
 
     payload = {
         "model": model_key,
-        "context_length": settings["context_length"],
+        "context_length": effective_context_length,
         "parallel": settings["parallel"],
         "eval_batch_size": settings["eval_batch_size"],
         "flash_attention": settings["flash_attention"],
@@ -2100,6 +2225,9 @@ def load_lmstudio_model(model_key, settings):
         "provider": "lmstudio",
         "model": model_key,
         "active": active,
+        "requested_context_length": settings["context_length"],
+        "effective_context_length": effective_context_length,
+        "context_auto": context_length_is_auto(settings["context_length"]),
         "unloaded": unloaded,
         "unload_errors": unload_errors,
         "load_response": response,
@@ -2117,14 +2245,13 @@ def load_ollama_model(model_key, settings):
     if "tools" not in capabilities:
         raise RuntimeError(f"Ollama model is not marked tool-use ready: {model_key}")
 
-    resource_info = resource_warnings(
-        {
-            "size_bytes": selected.get("size"),
-            "max_context_length": ollama_context_length(show),
-        },
-        settings,
-        "ollama",
-    )
+    context_metadata = {
+        "size_bytes": selected.get("size"),
+        "max_context_length": ollama_context_length(show),
+    }
+    remember_model_context_metadata("ollama", model_key, context_metadata)
+    effective_context_length = resolve_context_length(settings, context_metadata)
+    resource_info = resource_warnings(context_metadata, settings, "ollama")
 
     unloaded = []
     unload_errors = []
@@ -2144,7 +2271,7 @@ def load_ollama_model(model_key, settings):
         "prompt": "",
         "stream": False,
         "keep_alive": f"{settings['keep_alive_minutes']}m",
-        "options": {"num_ctx": settings["context_length"]},
+        "options": {"num_ctx": effective_context_length},
     }
     response = ollama_api("/api/generate", method="POST", payload=payload, timeout=180)
     active = set_active_config("ollama", model_key, settings)
@@ -2153,6 +2280,9 @@ def load_ollama_model(model_key, settings):
         "provider": "ollama",
         "model": model_key,
         "active": active,
+        "requested_context_length": settings["context_length"],
+        "effective_context_length": effective_context_length,
+        "context_auto": context_length_is_auto(settings["context_length"]),
         "unloaded": unloaded,
         "unload_errors": unload_errors,
         "load_response": {"done": response.get("done"), "done_reason": response.get("done_reason")},
@@ -2246,6 +2376,8 @@ class AgentHandler(BaseHTTPRequestHandler):
             self.serve_static("app.js", "text/javascript; charset=utf-8")
         elif path == "/static/style.css":
             self.serve_static("style.css", "text/css; charset=utf-8")
+        elif path == "/static/favicon.svg":
+            self.serve_static("favicon.svg", "image/svg+xml")
         elif path == "/health":
             active = get_active_config()
             self.send_json(

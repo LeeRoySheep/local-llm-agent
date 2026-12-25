@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#07111f"/>
+      <stop offset="1" stop-color="#123d75"/>
+    </linearGradient>
+    <linearGradient id="bubble" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#37a3ff"/>
+      <stop offset="1" stop-color="#6fd3ff"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#bg)"/>
+  <path d="M15 17h34c2.8 0 5 2.2 5 5v18c0 2.8-2.2 5-5 5H32l-9.5 8.7c-.8.7-2 .1-2-.9V45h-5.5c-2.8 0-5-2.2-5-5V22c0-2.8 2.2-5 5-5z" fill="#000" opacity=".28" transform="translate(0 1.2)"/>
+  <path d="M15 16h34c2.8 0 5 2.2 5 5v18c0 2.8-2.2 5-5 5H32l-9.5 8.7c-.8.7-2 .1-2-.9V44h-5.5c-2.8 0-5-2.2-5-5V21c0-2.8 2.2-5 5-5z" fill="url(#bubble)"/>
+  <circle cx="23" cy="30" r="3.2" fill="#082142"/>
+  <circle cx="32" cy="30" r="3.2" fill="#082142"/>
+  <circle cx="41" cy="30" r="3.2" fill="#082142"/>
+  <circle cx="47" cy="17" r="2.2" fill="#c9f4ff" opacity=".9"/>
+</svg>

@@ -14,7 +14,7 @@ APP_RESOURCES="$RESOURCES_DIR/app"
 mkdir -p "$MACOS_DIR" "$APP_RESOURCES/static"
 
 install -m 0644 "$ROOT_DIR/app.py" "$APP_RESOURCES/app.py"
-for file in index.html app.js style.css; do
+for file in index.html app.js style.css favicon.svg; do
   install -m 0644 "$ROOT_DIR/static/$file" "$APP_RESOURCES/static/$file"
 done
 for file in README.md LICENSE CHANGELOG.md CONTRIBUTING.md SECURITY.md VERSION .env.example; do

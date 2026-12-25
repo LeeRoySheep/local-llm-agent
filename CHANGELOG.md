@@ -4,17 +4,7 @@ All notable project changes are documented here. The format is based on [Keep a 
 
 ## [Unreleased]
 
-### Added
-
-- Reasoning/thinking setting with agent-safe off default and provider-specific controls for Ollama and LM Studio
-- Provider reasoning output and token/duration metadata in opt-in workflow traces
-
-### Fixed
-
-- Added a deterministic Xcode toolchain preflight for iOS/macOS/Xcode requests and strengthened the agent instruction to verify local tools before giving installation advice
-- The system prompt now requires truncation-aware follow-up instead of guessing missing file or command output
-
-## [0.6.0] - 2026-12-22
+## [0.6.0] - 2026-12-25
 
 ### Added
 
@@ -22,11 +12,18 @@ All notable project changes are documented here. The format is based on [Keep a 
 - Guided first-run tour covering model setup, workspace, capabilities, chat, and shutdown
 - Opt-in local JSONL workflow debugging with timestamps, sequence numbers, trace IDs, prompts, model requests/responses, tool calls/results, and errors
 - Help/About panel with repository, GPL policy, debug controls, and PayPal donation link
+- Adaptive context-length mode (`0`) that chooses smaller default windows for memory-heavy models while allowing positive manual overrides; existing states using the former 65536 default migrate to adaptive
+- Reasoning/thinking setting with agent-safe off default and provider-specific controls for Ollama and LM Studio
+- Provider reasoning output and token/duration metadata in opt-in workflow traces
 
 ### Fixed
 
 - New standalone agent projects no longer default to writing inside the application source repository
 - Removed a duplicate unreachable return in capability-state handling
+- Model-load responses now return the persisted active configuration instead of `null`
+- Added a web UI favicon so browsers no longer log a missing-favicon error
+- Added a deterministic Xcode toolchain preflight for iOS/macOS/Xcode requests and strengthened the agent instruction to verify local tools before giving installation advice
+- The system prompt now requires truncation-aware follow-up instead of guessing missing file or command output
 
 ## [0.5.0] - 2026-12-22
 

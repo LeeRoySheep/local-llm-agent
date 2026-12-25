@@ -370,7 +370,9 @@ function formatBytes(value) {
 
 function updateActiveLine(active) {
   if (!active) return;
-  activeModel.textContent = active.provider + ' / ' + active.model + ' / context ' + active.settings.context_length;
+  const requestedContext = Number(active.settings.context_length || 0);
+  const contextLabel = requestedContext ? String(requestedContext) : 'adaptive';
+  activeModel.textContent = active.provider + ' / ' + active.model + ' / context ' + contextLabel;
 }
 
 async function loadHealth() {
@@ -522,7 +524,7 @@ const tourSteps = [
     title: 'Load the model',
     open: 'settings',
     target: '#loadModel',
-    body: 'Load or apply the selected model. Resource warnings are advisory, but large models can slow or overload the computer. Off is the recommended reasoning mode for agent use because some reasoning models otherwise leave the visible answer empty.',
+    body: 'Load or apply the selected model. Context 0 adaptively chooses a smaller window for memory-heavy models; enter a positive value to override it. Resource warnings are advisory. Off is the recommended reasoning mode for agent use because some reasoning models otherwise leave the visible answer empty.',
   },
   {
     title: 'Start chatting',
@@ -823,14 +825,16 @@ function updateProviderSpecificFields() {
   });
 }
 
-function numericField(field, fallback) {
+function numericField(field, fallback, allowZero = false) {
   const value = Number(field.value);
-  return Number.isFinite(value) && value !== 0 ? value : fallback;
+  if (!Number.isFinite(value)) return fallback;
+  if (allowZero) return value >= 0 ? value : fallback;
+  return value > 0 ? value : fallback;
 }
 
 function collectSettings() {
   return {
-    context_length: numericField(fields.contextLength, 65536),
+    context_length: numericField(fields.contextLength, 0, true),
     max_tokens: numericField(fields.maxTokens, 2048),
     temperature: Number(fields.temperature.value || 0.2),
     parallel: numericField(fields.parallel, 1),
@@ -858,7 +862,8 @@ function updateWarnings() {
   const settings = collectSettings();
   const model = entry.model;
   const parallel = entry.provider === 'lmstudio' ? Math.max(1, settings.parallel) : 1;
-  let estimated = (model.size_bytes || 0) + settings.context_length * parallel * 32768 + (1024 ** 3);
+  const effectiveContextLength = settings.context_length || model.recommended_context_length || 16384;
+  let estimated = (model.size_bytes || 0) + effectiveContextLength * parallel * 32768 + (1024 ** 3);
   const total = scanData.system.memory_total_bytes;
   const available = scanData.system.memory_available_estimate_bytes;
   const otherLoaded = modelEntries.filter((item) =>
@@ -885,10 +890,10 @@ function updateWarnings() {
   if (available && estimated > available) {
     addWarning('warning', 'Estimate ' + formatBytes(estimated) + ' is above the currently available memory estimate ' + formatBytes(available) + '. Expect memory pressure or swapping.');
   }
-  if (model.max_context_length && settings.context_length > model.max_context_length) {
-    addWarning('warning', 'Context length ' + settings.context_length + ' exceeds the advertised maximum ' + model.max_context_length + '; the provider may reject or clamp it.');
+  if (model.max_context_length && effectiveContextLength > model.max_context_length) {
+    addWarning('warning', 'Context length ' + effectiveContextLength + ' exceeds the advertised maximum ' + model.max_context_length + '; the provider may reject or clamp it.');
   }
-  if (settings.max_tokens > settings.context_length) {
+  if (settings.max_tokens > effectiveContextLength) {
     addWarning('warning', 'max output tokens is larger than context tokens.');
   }
   if (entry.provider === 'lmstudio' && settings.parallel > 1) {
@@ -908,6 +913,7 @@ function updateModelPanel() {
     ['Size', (model.size_label || 'unknown') + (model.params ? ' / ' + model.params : '')],
     ['Architecture', [model.architecture, model.format, model.quantization].filter(Boolean).join(' / ') || 'unknown'],
     ['Advertised max context', model.max_context_length || 'unknown'],
+    ['Adaptive context', model.recommended_context_length || 'unknown'],
     ['Loaded', model.loaded ? 'yes' : 'no'],
   ];
   if (model.loaded_context_length) rows.push(['Loaded context', model.loaded_context_length + (model.loaded_parallel ? ' / parallel ' + model.loaded_parallel : '')]);
