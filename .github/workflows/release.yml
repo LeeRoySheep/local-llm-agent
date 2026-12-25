@@ -91,11 +91,31 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VERSION="$(tr -d '[:space:]' < VERSION)"
-          gh release create "${GITHUB_REF_NAME}" \
-            "dist/LocalLLMAgent-${VERSION}.dmg" \
-            "dist/LocalLLMAgent-${VERSION}.dmg.sha256" \
-            "dist/LocalLLMAgent-iOS-Simulator-${VERSION}.zip" \
-            "dist/LocalLLMAgent-iOS-Simulator-${VERSION}.zip.sha256" \
-            --title "Local LLM Agent ${VERSION}" \
-            --notes-file release-notes.md \
-            --verify-tag
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            echo "Release ${GITHUB_REF_NAME} already exists; verifying assets without overwriting them."
+            if [ "$(gh release view "${GITHUB_REF_NAME}" --json isDraft --jq .isDraft)" = "true" ]; then
+              echo "A draft release already exists. Publish or remove it before rerunning this workflow." >&2
+              exit 1
+            fi
+            missing=0
+            for asset in \
+              "LocalLLMAgent-${VERSION}.dmg" \
+              "LocalLLMAgent-${VERSION}.dmg.sha256" \
+              "LocalLLMAgent-iOS-Simulator-${VERSION}.zip" \
+              "LocalLLMAgent-iOS-Simulator-${VERSION}.zip.sha256"; do
+              if ! gh release view "${GITHUB_REF_NAME}" --json assets --jq '.assets[].name' | grep -Fx "$asset" >/dev/null; then
+                echo "Missing release asset: $asset" >&2
+                missing=1
+              fi
+            done
+            test "$missing" -eq 0
+          else
+            gh release create "${GITHUB_REF_NAME}" \
+              "dist/LocalLLMAgent-${VERSION}.dmg" \
+              "dist/LocalLLMAgent-${VERSION}.dmg.sha256" \
+              "dist/LocalLLMAgent-iOS-Simulator-${VERSION}.zip" \
+              "dist/LocalLLMAgent-iOS-Simulator-${VERSION}.zip.sha256" \
+              --title "Local LLM Agent ${VERSION}" \
+              --notes-file release-notes.md \
+              --verify-tag
+          fi
